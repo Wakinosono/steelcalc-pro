@@ -1040,6 +1040,17 @@
       </tr>
     `).join('');
 
+    function parseQtyInput(raw) {
+      const normalized = String(raw ?? '')
+        .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+        .replace(/．/g, '.')
+        .replace(/(個|本|枚|式|点|,|\s)/g, '')
+        .trim();
+      if (normalized === '' || normalized === '-' || normalized === '.') return 0;
+      const num = Number(normalized);
+      return Number.isFinite(num) ? Math.max(0, num) : 0;
+    }
+
     function parseHoursInput(raw) {
       const normalized = String(raw ?? '')
         .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
@@ -1075,6 +1086,13 @@
           const parsed = parseRateInput(inp.value);
           state[idx].rate = parsed;
           if (finalize) inp.value = String(parsed);
+          updateTotals();
+          return;
+        }
+        if (field === 'qty') {
+          const parsedQty = parseQtyInput(inp.value);
+          state[idx].qty = parsedQty;
+          if (finalize) inp.value = String(parsedQty);
           updateTotals();
           return;
         }
