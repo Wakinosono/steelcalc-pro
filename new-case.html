@@ -1622,5 +1622,84 @@
   modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('is-open'); });
 })();
 </script>
+<script id="dedupProcessDragHandleModule">
+(() => {
+  let busy = false;
+  let timer = null;
+
+  function isHandleEl(el) {
+    if (!el || el.querySelector?.('input, select, button')) return false;
+    const txt = (el.textContent || '').trim();
+    const cls = (el.className || '').toString();
+    return txt === '≡' || /drag|handle|grip|reorder/i.test(cls) || el.dataset?.dragHandle === '1';
+  }
+
+  function dedupCell(cell) {
+    if (!cell) return;
+
+    const handles = Array.from(cell.children).filter(isHandleEl);
+    if (handles.length > 1) {
+      handles.slice(1).forEach((el) => el.remove());
+    }
+
+    // 子孫に重複ハンドルがある場合も整理
+    cell.querySelectorAll('*').forEach((el) => {
+      if (el !== cell && isHandleEl(el) && el.parentElement !== cell) {
+        const siblings = Array.from(el.parentElement.children).filter(isHandleEl);
+        if (siblings.length > 1) siblings.slice(1).forEach((s) => s.remove());
+      }
+    });
+
+    // テキストノード側の「≡」重複を1つに集約
+    let kept = handles.length > 0;
+    Array.from(cell.childNodes).forEach((node) => {
+      if (node.nodeType !== Node.TEXT_NODE) return;
+      const val = node.nodeValue || '';
+      if (!val.includes('≡')) return;
+      if (kept) {
+        node.nodeValue = val.replace(/≡+/g, '');
+      } else {
+        node.nodeValue = val.replace(/≡+/g, '≡');
+        kept = true;
+      }
+    });
+  }
+
+  function dedupHandles() {
+    if (busy) return;
+    busy = true;
+    try {
+      const panel = document.getElementById('processCostPanel');
+      const tables = panel
+        ? [panel.querySelector('table')].filter(Boolean)
+        : Array.from(document.querySelectorAll('table')).filter((t) => /加工項目/.test(t.textContent || ''));
+
+      tables.forEach((tbl) => {
+        tbl.querySelectorAll('tbody tr').forEach((tr) => dedupCell(tr.cells?.[0]));
+      });
+    } finally {
+      busy = false;
+    }
+  }
+
+  function scheduleDedup() {
+    if (busy) return;
+    clearTimeout(timer);
+    timer = setTimeout(dedupHandles, 50);
+  }
+
+  [0, 150, 500, 1200].forEach((ms) => setTimeout(dedupHandles, ms));
+  document.addEventListener('DOMContentLoaded', dedupHandles, { once: true });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('#processCostPanel, button, a')) scheduleDedup();
+  });
+
+  const panel = document.getElementById('processCostPanel');
+  if (panel) {
+    const mo = new MutationObserver(() => scheduleDedup());
+    mo.observe(panel, { childList: true, subtree: true });
+  }
+})();
+</script>
 </body>
 </html>
