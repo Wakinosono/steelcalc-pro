@@ -563,5 +563,54 @@
 
     applySavedMaterialIfAvailable();
   </script>
+  <script type="module">
+    import { loadMaterials } from './packages/shared/materials.mjs';
+    import { loadSteelSpecs } from './packages/shared/steelSpecs.mjs';
+
+    const matSelect = document.getElementById('lineMaterial');
+    const specSelect = document.getElementById('lineSpecSelect');
+    const specInput = document.getElementById('lineSpec');
+
+    function getSelectedCategory() {
+      const code = matSelect?.value || '';
+      const list = loadMaterials(localStorage);
+      const hit = list.find(m => m.code === code);
+      if (hit) return hit.category;
+      if (/^SUS/i.test(code)) return 'SUS';
+      if (code === '不明') return '不明';
+      return 'SS';
+    }
+
+    function refreshLinkedSpecDropdown() {
+      if (!specSelect) return;
+      const cat = getSelectedCategory();
+      const specs = loadSteelSpecs(localStorage);
+      specSelect.innerHTML = [
+        '<option value="">-- 製缶寸法プリセットから選択 --</option>',
+        ...specs.map((s) => {
+          const thickness = cat === 'SUS' ? s.susSpec : s.ssSpec;
+          const value = `${s.label} (${thickness})`;
+          const safeVal = value.replace(/"/g, '&quot;');
+          const safeText = `[${cat}] ${s.label} / ${thickness}`.replace(/</g, '&lt;');
+          return `<option value="${safeVal}">${safeText}</option>`;
+        })
+      ].join('');
+    }
+
+    specSelect?.addEventListener('change', () => {
+      if (specSelect.value && specInput) {
+        specInput.value = specSelect.value;
+      }
+    });
+
+    matSelect?.addEventListener('change', refreshLinkedSpecDropdown);
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'steelcalc.materials.v1' || e.key === 'steelcalc.steelSpecs.v1') {
+        refreshLinkedSpecDropdown();
+      }
+    });
+
+    refreshLinkedSpecDropdown();
+  </script>
 </body>
 </html>
