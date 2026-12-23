@@ -36,6 +36,12 @@
     @media print { .nav-drawer, .nav-backdrop, .menu-toggle-btn { display: none !important; } }
     @media (max-width: 780px) { .form-grid { grid-template-columns: 1fr 1fr; } }
   </style>
+<style id="materialsLayoutFix">
+  #matTableBody td:nth-child(2),
+  #matTableBody td:nth-child(6) { white-space: nowrap; }
+  .row-actions { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+  .nav-drawer.is-open, .drawer.is-open, [data-drawer].is-open { display: block; transform: translateX(0); }
+</style>
 </head>
 <body>
   <div class="nav-backdrop" id="navBackdrop"></div>
@@ -120,6 +126,27 @@
       <div id="linkedSpecDetail" style="margin-top:10px;padding:10px 12px;border:1px solid #d9e0e6;border-radius:6px;background:#f8fafc;font-size:0.86rem;color:#334e68;">
         寸法プリセットを選ぶと、ここに代表肉厚・用途が表示されます。
       </div>
+      </div>
+    </section>
+      <section class="panel" id="shapeSpecCascadePanel">
+      <div class="toolbar">
+        <h2 style="margin:0;font-size:1.05rem;">鋼種別 寸法プリセット・肉厚選択</h2>
+        <span id="shapeSpecStatus" style="font-size:0.85rem;color:#52606d;"></span>
+      </div>
+      <div style="display:grid;grid-template-columns:180px 1fr 190px auto;gap:8px;align-items:end;margin-top:10px;">
+        <label style="font-size:0.85rem;">鋼種
+          <select id="shapeSelect"></select>
+        </label>
+        <label style="font-size:0.85rem;">寸法プリセット（鋼種連動）
+          <select id="shapeSpecSelect"></select>
+        </label>
+        <label style="font-size:0.85rem;">肉厚（独立選択）
+          <select id="shapeThicknessSelect"></select>
+        </label>
+        <button class="btn btn-outline" type="button" id="applyShapeSpecBtn">フォームへ反映</button>
+      </div>
+      <div id="shapeThicknessDisplay" style="margin-top:8px;padding:8px 12px;border:1px solid #d9e0e6;border-radius:6px;background:#f8fafc;font-size:0.86rem;color:#334e68;">
+        選択中肉厚: —
       </div>
     </section>
   </main>
@@ -299,7 +326,251 @@
 
     rebuildThicknessOptions('', '3.2');
     renderLinkedSpecs();
+        const importCsvInput = document.getElementById('importCsvInput');
+
+    function parseCsvRows(text) {
+      const rows = [];
+      let row = [];
+      let cur = '';
+      let inQuotes = false;
+      const src = String(text || '').replace(/^\uFEFF/, '');
+
+      for (let i = 0; i < src.length; i++) {
+        const ch = src[i];
+        const next = src[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') { cur += '"'; i++; }
+          else if (ch === '"') { inQuotes = false; }
+          else { cur += ch; }
+        } else if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ',') {
+          row.push(cur.trim());
+          cur = '';
+        } else if (ch === '\n' || ch === '\r') {
+          if (ch === '\r' && next === '\n') i++;
+          row.push(cur.trim());
+          if (row.some(c => c !== '')) rows.push(row);
+          row = [];
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      if (cur !== '' || row.length > 0) {
+        row.push(cur.trim());
+        if (row.some(c => c !== '')) rows.push(row);
+      }
+      return rows;
+    }
+
+    async function decodeCsvFile(file) {
+      const buf = await file.arrayBuffer();
+      const utf8Text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+      if (!utf8Text.includes('\uFFFD')) return utf8Text;
+      try { return new TextDecoder('shift-jis').decode(buf); }
+      catch { return utf8Text; }
+    }
+
+    function rowsToMaterials(rows) {
+      if (!rows.length) return [];
+      const header = rows[0].map(h => h.toLowerCase());
+      const hasHeader = header.some(h =>
+        ['code', 'コード', '材料名', '鋼材種類', 'category', '区分', 'thickness', '肉厚', 'note', '備考'].some(k => h.includes(k))
+      );
+      const dataRows = hasHeader ? rows.slice(1) : rows;
+
+      const idxCode = header.findIndex(h => h.includes('材料名') || h.includes('code') || h.includes('コード') || h.includes('鋼材種類'));
+      const idxSize = header.findIndex(h => h.includes('呼び寸法') || h.includes('寸法'));
+      const idxThick = header.findIndex(h => h.includes('肉厚') || h.includes('thickness'));
+      const idxSs = header.findIndex(h => h.includes('ss400') || h.includes('鉄'));
+      const idxSus = header.findIndex(h => h.includes('sus304') || h.includes('ステンレス'));
+      const idxCat = header.findIndex(h => h.includes('区分') || h.includes('category'));
+      const idxRank = header.findIndex(h => h.includes('rank') || h.includes('ランク'));
+      const idxNote = header.findIndex(h => h.includes('備考') || h.includes('用途') || h.includes('note') || h.includes('label'));
+
+      return dataRows.map((cols, i) => {
+        const baseCode = (idxCode >= 0 ? cols[idxCode] : cols[0]) || '';
+        const size = idxSize >= 0 ? cols[idxSize] : '';
+        const code = [baseCode, size].filter(Boolean).join(' ').trim() || `MAT-${i + 1}`;
+        const rawCat = idxCat >= 0 ? cols[idxCat] : '';
+        const category = rawCat === 'SUS' || (!rawCat && /^SUS/i.test(code)) ? 'SUS'
+          : (rawCat === '不明' || code.includes('不明') ? '不明' : 'SS');
+        const thickRaw = idxThick >= 0 ? cols[idxThick] : (category === 'SUS' ? (cols[idxSus] || cols[idxSs] || '') : (cols[idxSs] || cols[idxSus] || ''));
+        const thickness = (String(thickRaw).match(/\d+(?:\.\d+)?/) || [''])[0];
+        const note = (idxNote >= 0 ? cols[idxNote] : (cols[4] || '')).trim();
+        const rank = idxRank >= 0 && Number.isFinite(Number(cols[idxRank])) ? Number(cols[idxRank]) : 10 + i * 0.1;
+        return { code, thickness, note, label: note || code, category, rank };
+      });
+    }
+
+    importCsvInput?.addEventListener('change', async () => {
+      const file = importCsvInput.files?.[0];
+      if (!file) return;
+      try {
+        const text = await decodeCsvFile(file);
+        const rows = parseCsvRows(text);
+        const imported = rowsToMaterials(rows);
+        if (!imported.length) {
+          showNotice('CSVから取り込める行が見つかりませんでした。');
+          return;
+        }
+        const map = new Map(materials.map(m => [m.code, m]));
+        imported.forEach(m => map.set(m.code, m));
+        materials = saveMaterials(Array.from(map.values()), localStorage);
+        renderTable();
+        showNotice(`${file.name} から ${imported.length} 件を取り込みました（合計 ${materials.length} 件）。`);
+      } catch (err) {
+        showNotice(`CSV読込エラー: ${err?.message || err}`);
+      } finally {
+        importCsvInput.value = '';
+      }
+    });
     renderTable();
   </script>
+<script id="menuDrawerFix">
+(() => {
+  const btn =
+    document.getElementById('menuBtn') ||
+    document.getElementById('drawerToggle') ||
+    document.querySelector('[data-menu-toggle], .menu-btn, .hamburger, button[aria-controls*="drawer"], button[aria-controls*="menu"]');
+  const drawer =
+    document.getElementById('navDrawer') ||
+    document.getElementById('drawer') ||
+    document.getElementById('menuDrawer') ||
+    document.querySelector('.nav-drawer, .drawer, [data-drawer], nav[aria-label*="メニュー"]');
+  if (!btn || !drawer) return;
+
+  const backdrop =
+    document.getElementById('drawerBackdrop') ||
+    document.querySelector('.drawer-backdrop, .backdrop, [data-backdrop]');
+
+  function setOpen(open) {
+    drawer.classList.toggle('is-open', open);
+    drawer.classList.toggle('open', open);
+    drawer.hidden = !open;
+    if (open) drawer.style.display = 'block';
+    else drawer.style.removeProperty('display');
+    btn.setAttribute('aria-expanded', String(open));
+    if (backdrop) {
+      backdrop.classList.toggle('is-open', open);
+      backdrop.hidden = !open;
+    }
+  }
+
+  // 既存リスナと競合しないようキャプチャ段で制御
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const isOpen = drawer.classList.contains('is-open') || drawer.classList.contains('open') || btn.getAttribute('aria-expanded') === 'true';
+    setOpen(!isOpen);
+  }, true);
+
+  backdrop?.addEventListener('click', () => setOpen(false));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') setOpen(false);
+  });
+})();
+</script>
+<script type="module" id="shapeSpecCascadeModule">
+  import {
+    STEEL_SHAPE_OPTIONS,
+    loadSteelSpecs,
+    getSpecsForShape,
+    extractThicknessOptions
+  } from './packages/shared/steelSpecs.mjs';
+
+  const shapeSelect = document.getElementById('shapeSelect');
+  const specSelect = document.getElementById('shapeSpecSelect');
+  const thickSelect = document.getElementById('shapeThicknessSelect');
+  const thickDisplay = document.getElementById('shapeThicknessDisplay');
+  const statusEl = document.getElementById('shapeSpecStatus');
+  const applyBtn = document.getElementById('applyShapeSpecBtn');
+
+  const categoryInput = document.getElementById('categoryInput');
+  const codeInput = document.getElementById('codeInput');
+  const matThickSelect = document.getElementById('thicknessSelect');
+  const noteInput = document.getElementById('noteInput');
+
+  if (shapeSelect && shapeSelect.options.length === 0) {
+    shapeSelect.innerHTML = STEEL_SHAPE_OPTIONS
+      .map((s) => `<option value="${s}">${s}</option>`)
+      .join('');
+  }
+
+  function renderThicknessOnly() {
+    const specs = loadSteelSpecs(localStorage);
+    const filtered = getSpecsForShape(specs, shapeSelect?.value || 'その他');
+    const idx = Number(specSelect?.value ?? 0);
+    const currentSpec = filtered[idx] || filtered[0] || null;
+    const cat = categoryInput?.value || 'SS';
+    const options = extractThicknessOptions(currentSpec, cat);
+    const prev = thickSelect?.value;
+
+    if (thickSelect) {
+      thickSelect.innerHTML = options
+        .map((t) => `<option value="${t}">t${t} mm</option>`)
+        .join('');
+      if (prev && options.includes(prev)) thickSelect.value = prev;
+    }
+
+    const chosen = thickSelect?.value || options[0] || '';
+    if (thickDisplay) {
+      thickDisplay.innerHTML = currentSpec
+        ? `鋼種: <strong>${shapeSelect?.value || 'その他'}</strong> ／ 寸法: <strong>${currentSpec.label || currentSpec.size || ''}</strong> ／ 選択中肉厚: <strong>${chosen ? `t${chosen} mm` : '—'}</strong>`
+        : '選択中肉厚: —';
+    }
+  }
+
+  function renderSpecList() {
+    const specs = loadSteelSpecs(localStorage);
+    const shape = shapeSelect?.value || 'その他';
+    const filtered = getSpecsForShape(specs, shape);
+
+    if (specSelect) {
+      specSelect.innerHTML = filtered
+        .map((s, i) => {
+          const label = s.label || `${s.kind || ''} ${s.size || ''}`.trim() || `プリセット ${i + 1}`;
+          return `<option value="${i}">${label}</option>`;
+        })
+        .join('');
+    }
+    if (statusEl) {
+      statusEl.textContent = `${shape} 候補: ${filtered.length}件`;
+    }
+    renderThicknessOnly();
+  }
+
+  shapeSelect?.addEventListener('change', renderSpecList);
+  specSelect?.addEventListener('change', renderThicknessOnly);
+  categoryInput?.addEventListener('change', renderThicknessOnly);
+  thickSelect?.addEventListener('change', renderThicknessOnly);
+
+  applyBtn?.addEventListener('click', () => {
+    const specs = loadSteelSpecs(localStorage);
+    const filtered = getSpecsForShape(specs, shapeSelect?.value || 'その他');
+    const item = filtered[Number(specSelect?.value ?? 0)] || filtered[0];
+    const thick = thickSelect?.value || '';
+
+    if (codeInput && item) {
+      codeInput.value = item.label || `${shapeSelect?.value} ${item.size || ''}`.trim();
+    }
+    if (matThickSelect && thick) {
+      if (!Array.from(matThickSelect.options).some((o) => o.value === thick)) {
+        const opt = document.createElement('option');
+        opt.value = thick;
+        opt.textContent = `t${thick} mm`;
+        matThickSelect.appendChild(opt);
+      }
+      matThickSelect.value = thick;
+    }
+    if (noteInput && item?.usage) {
+      noteInput.value = item.usage;
+    }
+    renderThicknessOnly();
+  });
+
+  renderSpecList();
+</script>
 </body>
 </html>
