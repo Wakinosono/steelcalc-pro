@@ -1,0 +1,234 @@
+Set-Location C:\Users\user\Desktop\steelcale
+@'
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SteelCalc Pro | 新規案件登録</title>
+  <style>
+    :root { --bg:#f4f6f8; --card:#fff; --line:#d9e0e6; --text:#1f2933; --muted:#52606d; --accent:#0f4c81; --ok:#065f46; --ok-bg:#d1fae5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: var(--accent); color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    header nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    header a { color: #fff; text-decoration: none; font-size: 0.88rem; border: 1px solid rgba(255,255,255,.5); padding: 6px 11px; border-radius: 6px; }
+    main { max-width: 1040px; margin: 20px auto; padding: 0 16px; display: grid; gap: 16px; }
+    .panel { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 0.86rem; color: var(--muted); }
+    input, select, textarea { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 0.93rem; color: var(--text); background: #fff; }
+    textarea { min-height: 70px; resize: vertical; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
+    .btn { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font-size: 0.9rem; cursor: pointer; text-decoration: none; }
+    .btn-outline { background: #fff; color: var(--accent); }
+    .notice { display: none; background: var(--ok-bg); color: var(--ok); padding: 10px 14px; border-radius: 6px; font-weight: 600; margin-top: 12px; }
+    .mini-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.88rem; }
+    .mini-table th, .mini-table td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; }
+    .mini-table th { background: #eef2f6; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SteelCalc Pro — 新規案件登録</h1>
+    <nav>
+      <a href="./index.html">案件一覧</a>
+      <a href="./customers.html">顧客管理</a>
+      <a href="./quote-invoice-print-preview.html">見積書・請求書</a>
+    </nav>
+  </header>
+
+  <main>
+    <form class="panel" id="caseForm">
+      <div class="grid">
+        <label>案件番号* <input id="caseId" required placeholder="Q-2026-054" /></label>
+        <label>
+          顧客（顧客管理から選択）*
+          <select id="customerSelect" required></select>
+        </label>
+        <label>納期 <input id="dueDate" type="date" /></label>
+        <label>
+          鋼種区分
+          <select id="materialType">
+            <option value="mixed">異種混合・不明あり</option>
+            <option value="SS">SS 単一</option>
+            <option value="SUS">SUS 単一</option>
+          </select>
+        </label>
+        <label>
+          切断表 既定並び順
+          <select id="sortMode">
+            <option value="length_desc">長さ降順 (length_desc)</option>
+            <option value="material_rank">鋼種ランク (material_rank)</option>
+          </select>
+        </label>
+        <label>初期明細の生成数 <input id="seedCount" type="number" min="0" max="52" value="12" /></label>
+      </div>
+
+      <div style="margin-top:12px;">
+        <label>件名* <input id="title" required placeholder="架台・ブラケット製作一式" /></label>
+      </div>
+
+      <div style="margin-top:12px;">
+        <label>現場メモ・特記事項 <textarea id="memo" placeholder="ミルシート添付要、異種コンタミ注意など"></textarea></label>
+      </div>
+
+      <div class="actions">
+        <button class="btn" type="submit">案件を登録して切断表へ</button>
+        <button class="btn btn-outline" type="button" id="saveOnlyBtn">下書き保存のみ</button>
+        <a class="btn btn-outline" href="./customers.html">+ 顧客を追加</a>
+      </div>
+
+      <div class="notice" id="noticeBox"></div>
+    </form>
+
+    <section class="panel">
+      <h2 style="margin:0 0 8px;font-size:1rem;">登録済み案件（直近）</h2>
+      <table class="mini-table">
+        <thead>
+          <tr><th>案件番号</th><th>顧客</th><th>件名</th><th>鋼種</th><th>操作</th></tr>
+        </thead>
+        <tbody id="recentCasesBody"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    const CUSTOMERS_KEY = 'steelcalc.customers.v1';
+    const CASES_KEY = 'steelcalc.cases.v1';
+    const QUOTE_STATE_KEY = 'steelcalc.quoteState.v1';
+
+    const params = new URLSearchParams(location.search);
+    const presetCustomerId = params.get('customerId');
+
+    const caseIdEl = document.getElementById('caseId');
+    const customerSelect = document.getElementById('customerSelect');
+    const dueDateEl = document.getElementById('dueDate');
+    const materialTypeEl = document.getElementById('materialType');
+    const sortModeEl = document.getElementById('sortMode');
+    const seedCountEl = document.getElementById('seedCount');
+    const titleEl = document.getElementById('title');
+    const memoEl = document.getElementById('memo');
+    const noticeBox = document.getElementById('noticeBox');
+    const recentCasesBody = document.getElementById('recentCasesBody');
+
+    function loadJson(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    const customers = loadJson(CUSTOMERS_KEY, [
+      { id: 'c-1', code: 'CUS-001', name: '駿河鉄工株式会社' },
+      { id: 'c-2', code: 'CUS-002', name: '東海プラント工業' }
+    ]);
+    let cases = loadJson(CASES_KEY, []);
+
+    customerSelect.innerHTML = customers.map(c =>
+      `<option value="${esc(c.id)}">${esc(c.code)} — ${esc(c.name)}</option>`
+    ).join('');
+    if (presetCustomerId && customers.some(c => c.id === presetCustomerId)) {
+      customerSelect.value = presetCustomerId;
+    }
+
+    const nextSeq = 54 + cases.length;
+    caseIdEl.value = `Q-2026-${String(nextSeq).padStart(3, '0')}`;
+
+    function buildSeedLines(count, materialType) {
+      const lines = [];
+      for (let i = 1; i <= count; i++) {
+        const material = materialType === 'mixed'
+          ? (i % 13 === 0 ? '不明' : (i % 5 === 0 ? 'SUS' : 'SS'))
+          : materialType;
+        const group = material === 'SS' ? 'G-A(SS)' : (material === 'SUS' ? 'G-B(SUS)' : 'G-C(不明)');
+        lines.push({
+          id: `L-${i}`,
+          group,
+          material,
+          spec: material === 'SUS' ? 'FB 6x50' : (material === '不明' ? 'L 50x50x6?' : 'L 50x50x6'),
+          lengthMm: 2200 - ((i * 45) % 1500),
+          qty: (i % 3) + 1,
+          angle: '90°/90°',
+          note: material === '不明' ? '現物確認要' : `部材#${i}`,
+          judge: material === '不明' ? '要確認' : 'OK'
+        });
+      }
+      return lines;
+    }
+
+    function persistCase(openCutList) {
+      const cus = customers.find(c => c.id === customerSelect.value) || { name: '未設定' };
+      const item = {
+        id: caseIdEl.value.trim(),
+        customerId: customerSelect.value,
+        customer: cus.name,
+        title: titleEl.value.trim(),
+        dueDate: dueDateEl.value,
+        materialType: materialTypeEl.value,
+        sortMode: sortModeEl.value,
+        memo: memoEl.value.trim(),
+        count: Number(seedCountEl.value || 0),
+        createdAt: new Date().toISOString()
+      };
+      if (!item.id || !item.title) return;
+
+      cases = [item, ...cases.filter(c => c.id !== item.id)];
+      localStorage.setItem(CASES_KEY, JSON.stringify(cases));
+
+      const quoteState = {
+        caseId: item.id,
+        customer: item.customer,
+        title: item.title,
+        sortMode: item.sortMode,
+        updatedAt: new Date().toISOString(),
+        lines: buildSeedLines(item.count, item.materialType)
+      };
+      localStorage.setItem(QUOTE_STATE_KEY, JSON.stringify(quoteState));
+
+      const targetUrl = `./cut-list-print-preview-52.html?caseId=${encodeURIComponent(item.id)}&sortMode=${encodeURIComponent(item.sortMode)}`;
+      if (openCutList) {
+        location.href = targetUrl;
+        return;
+      }
+      noticeBox.style.display = 'block';
+      noticeBox.innerHTML = `案件 ${esc(item.id)} を保存しました。<a href="${targetUrl}" style="margin-left:8px;color:#0f4c81;">切断表を開く →</a>`;
+      renderRecent();
+    }
+
+    function renderRecent() {
+      if (cases.length === 0) {
+        recentCasesBody.innerHTML = '<tr><td colspan="5" style="color:#52606d;">新規登録された案件はまだありません。</td></tr>';
+        return;
+      }
+      recentCasesBody.innerHTML = cases.slice(0, 10).map(c => `
+        <tr>
+          <td><strong>${esc(c.id)}</strong></td>
+          <td>${esc(c.customer)}</td>
+          <td>${esc(c.title)}</td>
+          <td>${esc(c.materialType)}</td>
+          <td>
+            <a href="./cut-list-print-preview-52.html?caseId=${encodeURIComponent(c.id)}&sortMode=${encodeURIComponent(c.sortMode)}">切断表</a> /
+            <a href="./quote-invoice-print-preview.html?caseId=${encodeURIComponent(c.id)}">見積/請求</a>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    document.getElementById('caseForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      persistCase(true);
+    });
+    document.getElementById('saveOnlyBtn').addEventListener('click', () => persistCase(false));
+    renderRecent();
+  </script>
+</body>
+</html>
+'@ | Set-Content -Encoding UTF8 .\new-case.html

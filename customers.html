@@ -1,0 +1,268 @@
+Set-Location C:\Users\user\Desktop\steelcale
+@'
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SteelCalc Pro | 顧客管理</title>
+  <style>
+    :root { --bg:#f4f6f8; --card:#fff; --line:#d9e0e6; --text:#1f2933; --muted:#52606d; --accent:#0f4c81; --danger:#b91c1c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: var(--accent); color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    header nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    header a { color: #fff; text-decoration: none; font-size: 0.88rem; border: 1px solid rgba(255,255,255,.5); padding: 6px 11px; border-radius: 6px; }
+    main { max-width: 1120px; margin: 20px auto; padding: 0 16px; display: grid; gap: 16px; }
+    .panel { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+    .panel h2 { margin: 0 0 12px; font-size: 1rem; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+    input, textarea, select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 0.92rem; color: var(--text); background: #fff; }
+    textarea { min-height: 64px; resize: vertical; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+    .btn { padding: 7px 13px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font-size: 0.88rem; cursor: pointer; }
+    .btn-outline { background: #fff; color: var(--accent); }
+    .btn-danger { background: #fff; color: var(--danger); border-color: var(--danger); }
+    .search-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .search-row input { flex: 1; min-width: 240px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 10px; border-bottom: 1px solid var(--line); text-align: left; font-size: 0.9rem; vertical-align: top; }
+    th { background: #eef2f6; font-weight: 600; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .status { font-size: 0.85rem; color: var(--muted); margin-left: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SteelCalc Pro — 顧客管理</h1>
+    <nav>
+      <a href="./index.html">案件一覧</a>
+      <a href="./new-case.html">新規案件登録</a>
+      <a href="./quote-invoice-print-preview.html">見積書・請求書</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2 id="formTitle">顧客の登録</h2>
+      <form id="customerForm">
+        <input type="hidden" id="editId" />
+        <div class="form-grid">
+          <label>顧客コード* <input id="code" required placeholder="CUS-001" /></label>
+          <label>会社名 / 屋号* <input id="name" required placeholder="駿河鉄工株式会社" /></label>
+          <label>担当者名 <input id="contact" placeholder="山田 太郎" /></label>
+          <label>電話番号 <input id="phone" placeholder="054-000-0000" /></label>
+          <label>メールアドレス <input id="email" type="email" placeholder="info@example.jp" /></label>
+          <label>支払条件 <input id="terms" placeholder="月末締め翌月末払い" /></label>
+        </div>
+        <div style="margin-top:10px;">
+          <label>住所・納品備考 <textarea id="address" placeholder="静岡県藤枝市... / 搬入は8:30以降"></textarea></label>
+        </div>
+        <div class="toolbar">
+          <button class="btn" type="submit" id="saveBtn">保存する</button>
+          <button class="btn btn-outline" type="button" id="cancelEditBtn">入力クリア</button>
+          <span class="status" id="statusText"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="search-row">
+        <input id="searchInput" type="search" placeholder="顧客コード・会社名・担当者・住所で検索..." />
+        <button class="btn btn-outline" type="button" id="csvBtn">CSV出力（BOM付UTF-8）</button>
+        <button class="btn btn-outline" type="button" id="exportJsonBtn">JSON書き出し</button>
+        <button class="btn btn-outline" type="button" id="importJsonBtn">JSON復元</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>コード</th>
+            <th>会社名 / 支払条件</th>
+            <th>担当者 / 連絡先</th>
+            <th>住所・備考</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="customerBody"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script type="module">
+    import { toBomCsv } from './packages/shared/csvExport.mjs';
+
+    const STORAGE_KEY = 'steelcalc.customers.v1';
+    const SEED_CUSTOMERS = [
+      { id: 'c-1', code: 'CUS-001', name: '駿河鉄工株式会社', contact: '佐藤 健一', phone: '054-600-0001', email: 'sato@suruga-steel.example.jp', terms: '月末締め翌月末払い', address: '静岡県焼津市本町1-1' },
+      { id: 'c-2', code: 'CUS-002', name: '東海プラント工業', contact: '鈴木 美咲', phone: '054-600-0002', email: 'suzuki@tokai-plant.example.jp', terms: '20日締め翌月末払い', address: '静岡県藤枝市築地2-2' }
+    ];
+
+    const form = document.getElementById('customerForm');
+    const formTitle = document.getElementById('formTitle');
+    const editId = document.getElementById('editId');
+    const codeEl = document.getElementById('code');
+    const nameEl = document.getElementById('name');
+    const contactEl = document.getElementById('contact');
+    const phoneEl = document.getElementById('phone');
+    const emailEl = document.getElementById('email');
+    const termsEl = document.getElementById('terms');
+    const addressEl = document.getElementById('address');
+    const searchInput = document.getElementById('searchInput');
+    const customerBody = document.getElementById('customerBody');
+    const statusText = document.getElementById('statusText');
+
+    function loadCustomers() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(SEED_CUSTOMERS));
+          return [...SEED_CUSTOMERS];
+        }
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [...SEED_CUSTOMERS];
+      } catch {
+        return [...SEED_CUSTOMERS];
+      }
+    }
+
+    let customers = loadCustomers();
+
+    function saveCustomers(msg = '保存しました') {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(customers));
+      statusText.textContent = `${msg}（${customers.length}件）`;
+      render();
+    }
+
+    function resetForm() {
+      editId.value = '';
+      form.reset();
+      formTitle.textContent = '顧客の登録';
+      codeEl.value = `CUS-${String(customers.length + 1).padStart(3, '0')}`;
+    }
+
+    function render() {
+      const q = searchInput.value.trim().toLowerCase();
+      const list = customers.filter(c =>
+        !q || [c.code, c.name, c.contact, c.phone, c.email, c.address].join(' ').toLowerCase().includes(q)
+      );
+
+      if (list.length === 0) {
+        customerBody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#52606d;padding:24px;">該当する顧客がありません。</td></tr>';
+        return;
+      }
+
+      customerBody.innerHTML = list.map(c => `
+        <tr>
+          <td><strong>${esc(c.code)}</strong></td>
+          <td>${esc(c.name)}<br><span style="color:#52606d;font-size:0.82rem;">${esc(c.terms || '条件未設定')}</span></td>
+          <td>${esc(c.contact || '-')}<br><span style="color:#52606d;font-size:0.82rem;">${esc(c.phone || '')} ${esc(c.email || '')}</span></td>
+          <td>${esc(c.address || '-')}</td>
+          <td class="actions">
+            <button class="btn btn-outline" data-edit="${esc(c.id)}">編集</button>
+            <a class="btn" style="text-decoration:none;" href="./new-case.html?customerId=${encodeURIComponent(c.id)}">案件作成</a>
+            <button class="btn btn-danger" data-del="${esc(c.id)}">削除</button>
+          </td>
+        </tr>
+      `).join('');
+
+      customerBody.querySelectorAll('[data-edit]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const target = customers.find(x => x.id === btn.dataset.edit);
+          if (!target) return;
+          editId.value = target.id;
+          codeEl.value = target.code;
+          nameEl.value = target.name;
+          contactEl.value = target.contact || '';
+          phoneEl.value = target.phone || '';
+          emailEl.value = target.email || '';
+          termsEl.value = target.terms || '';
+          addressEl.value = target.address || '';
+          formTitle.textContent = `顧客の編集（${target.code}）`;
+          codeEl.focus();
+        });
+      });
+
+      customerBody.querySelectorAll('[data-del]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const target = customers.find(x => x.id === btn.dataset.del);
+          if (!target) return;
+          if (!confirm(`顧客「${target.name}」を削除しますか？`)) return;
+          customers = customers.filter(x => x.id !== target.id);
+          saveCustomers('削除しました');
+          resetForm();
+        });
+      });
+    }
+
+    function esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const record = {
+        id: editId.value || `c-${Date.now()}`,
+        code: codeEl.value.trim(),
+        name: nameEl.value.trim(),
+        contact: contactEl.value.trim(),
+        phone: phoneEl.value.trim(),
+        email: emailEl.value.trim(),
+        terms: termsEl.value.trim(),
+        address: addressEl.value.trim()
+      };
+      if (!record.code || !record.name) return;
+
+      const idx = customers.findIndex(x => x.id === record.id);
+      if (idx >= 0) customers[idx] = record;
+      else customers.unshift(record);
+
+      saveCustomers(idx >= 0 ? '更新しました' : '登録しました');
+      resetForm();
+    });
+
+    document.getElementById('cancelEditBtn').addEventListener('click', resetForm);
+    searchInput.addEventListener('input', render);
+
+    document.getElementById('csvBtn').addEventListener('click', () => {
+      const rows = [
+        ['顧客コード', '会社名', '担当者', '電話番号', 'メール', '支払条件', '住所・備考'],
+        ...customers.map(c => [c.code, c.name, c.contact, c.phone, c.email, c.terms, c.address])
+      ];
+      const blob = new Blob([toBomCsv(rows)], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'steelcalc-customers.csv';
+      a.click();
+    });
+
+    document.getElementById('exportJsonBtn').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(customers, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'steelcalc-customers.json';
+      a.click();
+    });
+
+    document.getElementById('importJsonBtn').addEventListener('click', () => {
+      const text = prompt('復元する顧客 JSON 配列を貼り付けてください:');
+      if (!text) return;
+      try {
+        const parsed = JSON.parse(text);
+        if (!Array.isArray(parsed)) throw new Error('配列形式ではありません');
+        customers = parsed;
+        saveCustomers('JSON復元しました');
+        resetForm();
+      } catch (err) {
+        alert('復元エラー: ' + err.message);
+      }
+    });
+
+    resetForm();
+    statusText.textContent = `読込完了（${customers.length}件）`;
+    render();
+  </script>
+</body>
+</html>
+'@ | Set-Content -Encoding UTF8 .\customers.html
