@@ -45,7 +45,7 @@
     <button id="printBtn" type="button" onclick="window.print()">A4縦印刷</button>
   </div>
   <h1 id="docTitle">見積書</h1>
-  <table>
+  <table class="quote-process-table">
     <thead>
       <tr><th>区分</th><th>品名</th><th class="num">数量</th><th class="num">工数(h)</th><th class="num">工数(min)</th><th class="num">小計</th></tr>
     </thead>
@@ -117,5 +117,882 @@
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenuOpen(false); });
     })();
   </script>
+<div id="processSyncBar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0;" class="no-print">
+  <button type="button" id="importProcessCostsBtn">新規案件の加工工数を反映</button>
+  <span id="processSyncStatus" style="font-size:0.85rem;color:#334e68;"></span>
+</div>
+<script id="quoteProcessCostReceiver">
+(() => {
+  const PROCESS_KEY = 'steelcalc.newCase.processCosts.v1';
+  const BY_CASE_KEY = `${PROCESS_KEY}.byCase`;
+
+  function getCurrentCaseNo() {
+    const el =
+      document.getElementById('caseNo') ||
+      document.getElementById('docNo') ||
+      document.querySelector('input[name*="caseNo" i], input[id*="caseNo" i], input[value^="Q-"]');
+    const fromInput = (el?.value || '').trim();
+    if (fromInput) return fromInput;
+    const m = (document.body.textContent || '').match(/Q-\d{4}-\d+/);
+    return m ? m[0] : '';
+  }
+
+  function loadProcessCosts(targetCaseNo = '') {
+    try {
+      if (targetCaseNo) {
+        const byCase = JSON.parse(localStorage.getItem(BY_CASE_KEY) || '{}') || {};
+        if (byCase[targetCaseNo]?.items?.length) return byCase[targetCaseNo];
+      }
+      const latest = JSON.parse(localStorage.getItem(PROCESS_KEY) || 'null');
+      return latest && Array.isArray(latest.items) ? latest : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function toQuoteLines(payload) {
+    if (!payload?.items) return [];
+    return payload.items
+      .filter((r) => Number(r.hours) > 0)
+      .map((r) => {
+        const h = Number(r.hours) || 0;
+        const rate = Number(r.rate) || 0;
+        return {
+          source: 'processCost',
+          processId: r.id,
+          name: `加工費（${r.label}）`,
+          qty: h,
+          minutes: Math.round(h * 60),
+          unit: 'h',
+          unitPrice: rate,
+          subtotal: Math.round(h * rate),
+          note: String(r.note || '')
+        };
+      });
+  }
+
+  function applyToQuote(existingLines = []) {
+    const payload = loadProcessCosts(getCurrentCaseNo());
+    if (!payload) return { applied: false, lines: existingLines, payload: null };
+    const kept = existingLines.filter((line) => line.source !== 'processCost');
+    const incoming = toQuoteLines(payload);
+    return { applied: true, lines: [...kept, ...incoming], payload };
+  }
+
+  window.SteelCalcProcessReceiver = { loadProcessCosts, toQuoteLines, applyToQuote };
+
+  function updateStatus(payload, lines) {
+    const statusEl = document.getElementById('processSyncStatus');
+    if (!statusEl) return;
+    if (!payload) {
+      statusEl.textContent = '連携対象の新規案件加工工数データはありません。';
+      return;
+    }
+    const totalMin = lines.reduce((s, l) => s + (l.minutes || 0), 0);
+    const totalAmt = lines.reduce((s, l) => s + (l.subtotal || 0), 0);
+    const srcCase = payload.caseNo || '最新下書き';
+    statusEl.textContent = `反映元: ${srcCase}（${lines.length}項目 / ${totalMin} min / ¥${totalAmt.toLocaleString('ja-JP')}）`;
+  }
+
+  function syncNow() {
+    const payload = loadProcessCosts(getCurrentCaseNo());
+    const lines = toQuoteLines(payload);
+    window.dispatchEvent(new CustomEvent('steelcalc:process-costs-loaded', { detail: { payload, lines } }));
+    updateStatus(payload, lines);
+  }
+
+  document.getElementById('importProcessCostsBtn')?.addEventListener('click', syncNow);
+  window.addEventListener('storage', (e) => {
+    if (e.key === PROCESS_KEY || e.key === BY_CASE_KEY) syncNow();
+  });
+
+  syncNow();
+})();
+</script>
+<style id="quoteProcessAlignStyle">
+  .quote-process-table,
+  #quoteProcessSyncHost table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .quote-process-table th,
+  .quote-process-table td,
+  #quoteProcessSyncHost th,
+  #quoteProcessSyncHost td {
+    padding: 6px 8px;
+    border-bottom: 1px solid #d9e0e6;
+    vertical-align: middle;
+    word-break: break-word;
+  }
+  .quote-process-table th.num,
+  .quote-process-table td.num,
+  #quoteProcessSyncHost th.num,
+  #quoteProcessSyncHost td.num {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  @media print {
+    .quote-process-table,
+    #quoteProcessSyncHost table { font-size: 8.5pt; }
+    .quote-process-table th,
+    .quote-process-table td,
+    #quoteProcessSyncHost th,
+    #quoteProcessSyncHost td { padding: 4px 6px; }
+  }
+</style>
+<script id="quoteProcessAlignBridge">
+(() => {
+  const KEY = 'steelcalc.newCase.processCosts.v1';
+  const BY_CASE_KEY = `${KEY}.byCase`;
+
+  const calcSub = (r) => {
+    if (Number.isFinite(Number(r?.subtotal)) && r.subtotal !== null) return Math.round(Number(r.subtotal));
+    const h = Number(r?.hours) || 0;
+    const q = Number(r?.qty) || 0;
+    const rate = Math.max(0, Math.round(Number(r?.rate) || 0));
+    return Math.round((h > 0 ? h : q) * rate);
+  };
+
+  function pickPayload() {
+    let main = null;
+    let map = {};
+    try { main = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
+    try { map = JSON.parse(localStorage.getItem(BY_CASE_KEY) || '{}') || {}; } catch {}
+
+    const params = new URLSearchParams(location.search);
+    const reqCase = (params.get('caseNo') || params.get('case') || document.getElementById('caseNo')?.value || '').trim();
+
+    if (reqCase && map[reqCase]?.items?.length) return map[reqCase];
+    if (main?.items?.length && (!reqCase || !main.caseNo || main.caseNo === reqCase)) return main;
+
+    const list = Object.values(map).filter((v) => v && Array.isArray(v.items) && v.items.length);
+    if (list.length) {
+      list.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      return list[0];
+    }
+    return main;
+  }
+
+  function reconcilePreview() {
+    const payload = pickPayload();
+    if (!payload || !Array.isArray(payload.items)) return;
+
+    const receiver = window.SteelCalcProcessReceiver;
+    if (receiver && typeof receiver.toQuoteLines === 'function' && typeof receiver.applyToQuote === 'function') {
+      const normalizedItems = payload.items.map((r) => ({ ...r, subtotal: calcSub(r) }));
+      const lines = receiver.toQuoteLines({ ...payload, items: normalizedItems });
+      if (Array.isArray(lines) && lines.length) {
+        receiver.applyToQuote(lines, { ...payload, items: normalizedItems });
+      }
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => setTimeout(reconcilePreview, 50));
+  } else {
+    setTimeout(reconcilePreview, 50);
+  }
+  document.getElementById('importProcessCostsBtn')?.addEventListener('click', () => setTimeout(reconcilePreview, 50));
+  window.addEventListener('storage', (e) => {
+    if (!e.key || e.key.startsWith(KEY)) reconcilePreview();
+  });
+})();
+</script>
+<script id="removeQuoteSampleLines">
+(() => {
+  const KEY = 'steelcalc.newCase.processCosts.v1';
+  const BY_CASE_KEY = `${KEY}.byCase`;
+  const SAMPLE_LABELS = new Set(['SS400 フランジ', 'すみ肉溶接']);
+
+  function readProcessPayload() {
+    let main = null;
+    let map = {};
+    try { main = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
+    try { map = JSON.parse(localStorage.getItem(BY_CASE_KEY) || '{}') || {}; } catch {}
+
+    const params = new URLSearchParams(location.search);
+    const reqCase = (params.get('caseNo') || params.get('case') || document.getElementById('caseNo')?.value || '').trim();
+    if (reqCase && Array.isArray(map[reqCase]?.items) && map[reqCase].items.length) return map[reqCase];
+    if (Array.isArray(main?.items) && main.items.length) return main;
+
+    const list = Object.values(map).filter((v) => v && Array.isArray(v.items) && v.items.length);
+    if (list.length) {
+      list.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      return list[0];
+    }
+    return null;
+  }
+
+  function scrubSamples() {
+    const payload = readProcessPayload();
+    const hasRealProcess = Boolean(
+      payload && payload.items.some((r) =>
+        (Number(r.qty) || 0) > 0 || (Number(r.hours) || 0) > 0 || (Number(r.subtotal) || 0) > 0 || Boolean(r.note)
+      )
+    );
+
+    document.querySelectorAll('table tbody tr').forEach((tr) => {
+      const txt = tr.textContent || '';
+      const isSample = Array.from(SAMPLE_LABELS).some((lbl) => txt.includes(lbl)) ||
+        (/\bmaterial_cut\b/.test(txt) && txt.includes('14,000')) ||
+        (/\bwelding\b/.test(txt) && txt.includes('12,000'));
+      if (isSample && (hasRealProcess || tr.closest('table')?.querySelector('th')?.textContent?.includes('区分'))) {
+        tr.remove();
+      }
+    });
+
+    if (!hasRealProcess) {
+      document.querySelectorAll('table tbody').forEach((tbody) => {
+        if (!tbody.querySelector('tr')) {
+          const cols = tbody.closest('table')?.querySelectorAll('thead th').length || 5;
+          tbody.innerHTML = `<tr><td colspan="${cols}" style="text-align:center;color:#667085;">反映対象のデータがありません（新規案件から加工工数を反映してください）</td></tr>`;
+        }
+      });
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => setTimeout(scrubSamples, 80));
+  } else {
+    setTimeout(scrubSamples, 80);
+  }
+  window.addEventListener('storage', (e) => {
+    if (!e.key || e.key.startsWith(KEY)) setTimeout(scrubSamples, 50);
+  });
+})();
+</script>
+<script id="reconcileQuoteProcessExact">
+(() => {
+const KEY = 'steelcalc.newCase.processCosts.v1';
+const BY_CASE_KEY = `${KEY}.byCase`;
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (m) => ({
+'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[m]));
+const fmtNum = (n, d = 2) => Number(Number(n) || 0).toFixed(d);
+const fmtYen = (n) => Math.round(Number(n) || 0).toLocaleString('ja-JP');
+
+function loadPayload() {
+let main = null;
+let map = {};
+try { main = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
+try { map = JSON.parse(localStorage.getItem(BY_CASE_KEY) || '{}') || {}; } catch {}
+
+const params = new URLSearchParams(location.search);
+const reqCase = (params.get('caseNo') || params.get('case') || document.getElementById('caseNo')?.value || '').trim();
+if (reqCase && Array.isArray(map[reqCase]?.items)) return map[reqCase];
+if (main && Array.isArray(main.items)) return main;
+
+const list = Object.values(map).filter((v) => v && Array.isArray(v.items));
+if (list.length) {
+  list.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return list[0];
+}
+return null;
+}
+
+function calcSub(r) {
+const h = Number(r?.hours) || 0;
+const q = Number(r?.qty) || 0;
+const rate = Math.max(0, Math.round(Number(r?.rate) || 0));
+const computed = Math.round((h > 0 ? h : q) * rate);
+if (computed > 0) return computed;
+if (Number.isFinite(Number(r?.subtotal)) && r.subtotal !== null) return Math.round(Number(r.subtotal));
+return 0;
+}
+
+function formatDivision(row) {
+const label = String(row?.label || '');
+if (row?.isCustom || /^custom_/i.test(String(row?.id || ''))) return '追加加工';
+if (/切断|シャー|レーザー|プラズマ|ガス|鋼材/.test(label)) return '鋼材・切断';
+if (/溶接/.test(label)) return '溶接';
+if (/穴開|ドリル|穿孔/.test(label)) return '孔開け';
+if (/タップ|ねじ/.test(label)) return 'タップ';
+if (/塗装|機械加工|組立|組み立て|面取り|バリ/.test(label)) return '加工';
+return 'その他';
+}
+
+function classifySummaryBucket(row) {
+const label = String(row?.label || '');
+if (/切断|シャー|レーザー|プラズマ|ガス|鋼材/.test(label)) return '鋼材・切断';
+if (/溶接/.test(label)) return '溶接';
+if (/穴開|ドリル|穿孔/.test(label)) return '孔開け';
+if (/タップ|ねじ/.test(label)) return 'タップ';
+return 'その他技術';
+}
+
+function syncAll() {
+const payload = loadPayload();
+const items = Array.isArray(payload?.items) ? payload.items : [];
+const tables = Array.from(document.querySelectorAll('table'));
+
+const detailTable = tables.find((t) => /区分/.test(t.textContent || '') && /品名/.test(t.textContent || ''));
+const summaryTable = tables.find((t) => /加工区分/.test(t.textContent || '') && /合計工数/.test(t.textContent || ''));
+
+let totalHours = 0;
+let totalAmount = 0;
+
+if (detailTable) {
+  const tbody = detailTable.tBodies[0] || detailTable.appendChild(document.createElement('tbody'));
+  if (!items.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#667085;">反映された明細はありません</td></tr>';
+  } else {
+    tbody.innerHTML = items.map((r) => {
+      const qty = Number(r.qty) || 0;
+      const hours = Number(r.hours) || 0;
+      const mins = Math.round(hours * 60);
+      const sub = calcSub(r);
+      totalHours += hours;
+      totalAmount += sub;
+      return `<tr>
+        <td>${esc(formatDivision(r))}</td>
+        <td>${esc(r.label || '加工')}</td>
+        <td class="num">${esc(String(qty))}</td>
+        <td class="num">${fmtNum(hours, 2)}</td>
+        <td class="num">${mins}</td>
+        <td class="num">${fmtYen(sub)}</td>
+      </tr>`;
+    }).join('');
+  }
+}
+
+if (summaryTable) {
+  const order = ['鋼材・切断', '溶接', '孔開け', 'タップ', 'その他技術'];
+  const buckets = new Map(order.map((k) => [k, { count: 0, hours: 0, sub: 0 }]));
+
+  for (const r of items) {
+    const key = classifySummaryBucket(r);
+    if (!buckets.has(key)) buckets.set(key, { count: 0, hours: 0, sub: 0 });
+    const b = buckets.get(key);
+    b.count += 1;
+    b.hours += Number(r.hours) || 0;
+    b.sub += calcSub(r);
+  }
+
+  const tbody = summaryTable.tBodies[0] || summaryTable.appendChild(document.createElement('tbody'));
+  let sumRows = 0, sumHours = 0, sumSub = 0;
+  const bodyHtml = Array.from(buckets.entries()).map(([cat, b]) => {
+    sumRows += b.count;
+    sumHours += b.hours;
+    sumSub += b.sub;
+    return `<tr>
+      <td>${esc(cat)}</td>
+      <td class="num">${b.count}</td>
+      <td class="num">${fmtNum(b.hours, 2)}</td>
+      <td class="num">${Math.round(b.hours * 60)}</td>
+      <td class="num">${fmtYen(b.sub)}</td>
+    </tr>`;
+  }).join('');
+  tbody.innerHTML = bodyHtml;
+
+  const tfoot = summaryTable.tFoot;
+  if (tfoot) {
+    tfoot.innerHTML = `<tr>
+      <td>合計</td>
+      <td class="num">${sumRows}</td>
+      <td class="num">${fmtNum(sumHours, 2)}</td>
+      <td class="num">${Math.round(sumHours * 60)}</td>
+      <td class="num">${fmtYen(sumSub)}</td>
+    </tr>`;
+  }
+}
+
+// 画面上の合計表示要素があれば同期
+const amt = items.length ? items.reduce((s, r) => s + calcSub(r), 0) : totalAmount;
+document.querySelectorAll('[id*="totalAmount" i], [id*="grandTotal" i], [data-total-amount]').forEach((el) => {
+  if (el.tagName === 'INPUT') return;
+  if (/¥|円/.test(el.textContent || '')) el.textContent = `¥${fmtYen(amt)}`;
+});
+}
+
+if (document.readyState === 'loading') {
+document.addEventListener('DOMContentLoaded', () => setTimeout(syncAll, 140));
+} else {
+setTimeout(syncAll, 140);
+}
+document.getElementById('importProcessCostsBtn')?.addEventListener('click', () => setTimeout(syncAll, 140));
+window.addEventListener('storage', (e) => {
+if (!e.key || e.key.startsWith(KEY)) setTimeout(syncAll, 80);
+});
+})();
+</script>
+<style id="quotePrintLayoutStyle">
+  #quoteRecipientHeader {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 16px;
+    margin: 10px 0 14px;
+    padding: 12px 14px;
+    border: 1px solid #cbd2d9;
+    border-radius: 6px;
+    background: #fff;
+  }
+  #quoteRecipientHeader .qr-to-name {
+    font-size: 1.15rem;
+    font-weight: 700;
+    border-bottom: 1.5px solid #102a43;
+    padding-bottom: 4px;
+    margin-bottom: 6px;
+  }
+  #quoteRecipientHeader .qr-meta-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+  }
+  #quoteRecipientHeader .qr-meta-table th,
+  #quoteRecipientHeader .qr-meta-table td {
+    padding: 3px 6px;
+    border-bottom: 1px solid #e6ebf1;
+    text-align: left;
+  }
+  #quoteRecipientHeader .qr-meta-table th {
+    width: 96px;
+    color: #486581;
+    font-weight: 600;
+    background: #f8fafc;
+  }
+  #quoteRecipientHeader input,
+  #quoteRecipientHeader textarea {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    padding: 2px 4px;
+  }
+  #quoteRecipientHeader input:focus,
+  #quoteRecipientHeader textarea:focus {
+    border-color: #1f6feb;
+    background: #f8fafc;
+    outline: none;
+  }
+  .quote-dedup-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 8px;
+    font-size: 0.84rem;
+  }
+  body.hide-process-summary-print .quote-summary-section {
+    display: none;
+  }
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  @media print {
+    .no-print,
+    .quote-dedup-controls,
+    #caseSaveEditBar,
+    #caseSaveEditModal {
+      display: none !important;
+    }
+    body {
+      margin: 0;
+      color: #000;
+      background: #fff;
+    }
+    #quoteRecipientHeader {
+      break-inside: avoid;
+      border-color: #333;
+    }
+    #quoteRecipientHeader input,
+    #quoteRecipientHeader textarea {
+      border: none !important;
+      padding: 0 !important;
+    }
+    table {
+      break-inside: auto;
+      page-break-inside: auto;
+    }
+    tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    thead {
+      display: table-header-group;
+    }
+  }
+</style>
+
+<script id="quotePrintLayoutModule">
+(() => {
+  const SAVED_KEY = 'steelcalc.savedCases.v1';
+  const PROCESS_KEY = 'steelcalc.newCase.processCosts.v1';
+  const META_KEY = 'steelcalc.quotePreview.meta.v1';
+
+  const isIdLike = (s) => /^(?:c-|cus[-_]?|q-)/i.test(String(s || '').trim());
+  const stripCodePrefix = (s) => String(s || '')
+    .replace(/^(?:CUS|C)[-_]?\d+\s*[—–\-－:：]\s*/i, '')
+    .trim();
+
+  function lookupCustomerNameFromStorage(idOrLabel) {
+    const raw = String(idOrLabel || '').trim();
+    if (!raw) return '';
+    if (!isIdLike(raw)) return raw;
+    if (/—|–|-|－/.test(raw)) {
+      const stripped = stripCodePrefix(raw);
+      if (stripped && !isIdLike(stripped)) return stripped;
+    }
+    const keys = ['steelcalc.customers.v1', 'steelcalc.master.customers.v1', 'steelcalc_customers'];
+    for (const k of keys) {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(k) || 'null');
+        const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : []);
+        const hit = arr.find((c) => [c?.id, c?.code, c?.customerId].map(String).includes(raw));
+        if (hit?.name || hit?.companyName) return String(hit.name || hit.companyName).trim();
+      } catch {}
+    }
+    return '';
+  }
+
+  const getCaseNo = () => {
+    const q = new URLSearchParams(location.search);
+    const fromUrl = (q.get('caseNo') || q.get('case') || '').trim();
+    if (fromUrl) return fromUrl;
+    try {
+      const main = JSON.parse(localStorage.getItem(PROCESS_KEY) || 'null');
+      if (main?.caseNo) return String(main.caseNo).trim();
+    } catch {}
+    return '';
+  };
+
+  function findSavedCase(caseNo) {
+    try {
+      const list = JSON.parse(localStorage.getItem(SAVED_KEY) || '[]');
+      if (!Array.isArray(list) || !list.length) return null;
+      if (caseNo) {
+        const hit = list.find((x) => x.caseNo === caseNo);
+        if (hit) return hit;
+      }
+      return list[0];
+    } catch { return null; }
+  }
+
+  function loadMeta(caseNo) {
+    let savedMeta = {};
+    try { savedMeta = JSON.parse(localStorage.getItem(META_KEY) || '{}') || {}; } catch {}
+    const caseRec = findSavedCase(caseNo);
+    const fields = Array.isArray(caseRec?.fields) ? caseRec.fields : [];
+    const pickField = (keys) => {
+      for (const k of keys) {
+        const f = fields.find((x) => x.key === k);
+        if (f && String(f.value || '').trim()) return String(f.value).trim();
+      }
+      return '';
+    };
+
+    const perCase = (caseNo && savedMeta[caseNo]) || savedMeta[caseRec?.caseNo] || {};
+    const rawCustomer = pickField(['customerName', 'clientName', 'customerSelect']);
+    const rawTitle = pickField(['caseTitle', 'subject', 'title']);
+    const rawLabel = String(caseRec?.label || '').trim();
+
+    let recipient =
+      lookupCustomerNameFromStorage(perCase.recipient) ||
+      lookupCustomerNameFromStorage(rawCustomer) ||
+      lookupCustomerNameFromStorage(rawLabel) ||
+      '';
+
+    let subject = String(perCase.subject || rawTitle || '').trim();
+    if (!subject && rawLabel && rawLabel !== recipient && !isIdLike(rawLabel)) {
+      subject = stripCodePrefix(rawLabel);
+    }
+    if (subject === recipient) subject = '';
+
+    return {
+      recipient,
+      subject,
+      caseNo: perCase.caseNo || caseNo || caseRec?.caseNo || '未設定',
+      issueDate: perCase.issueDate || new Date().toISOString().slice(0, 10),
+      validUntil: perCase.validUntil || '発行日より30日',
+      note: perCase.note || pickField(['fieldMemo', 'siteMemo', 'memo']) || ''
+    };
+  }
+
+  function ensureRecipientHeader() {
+    document.getElementById('quoteRecipientHeader')?.remove();
+    const h1 = Array.from(document.querySelectorAll('h1, h2')).find((el) => /見積書|請求書/.test(el.textContent || ''));
+    const anchor = h1 || document.querySelector('main, .sheet, .preview') || document.body;
+    const caseNo = getCaseNo();
+    const meta = loadMeta(caseNo);
+
+    const box = document.createElement('section');
+    box.id = 'quoteRecipientHeader';
+    box.innerHTML = `
+      <div>
+        <div class="qr-to-name">
+          <input id="qrRecipientInput" type="text" placeholder="見積もり相手方（例: ワキノソノ鉄工所）" value="${meta.recipient.replace(/"/g, '&quot;')}" />
+          <span style="font-size:0.85rem;font-weight:600;margin-left:4px;">御中</span>
+        </div>
+        <div style="font-size:0.88rem;color:#334e68;margin-bottom:6px;">
+          件名: <input id="qrSubjectInput" type="text" style="display:inline;width:calc(100% - 48px);" placeholder="案件名・工事名" value="${meta.subject.replace(/"/g, '&quot;')}" />
+        </div>
+        <div style="font-size:0.82rem;color:#52606d;">
+          備考: <input id="qrNoteInput" type="text" style="display:inline;width:calc(100% - 48px);" placeholder="納期・納入場所・条件など" value="${meta.note.replace(/"/g, '&quot;')}" />
+        </div>
+      </div>
+      <table class="qr-meta-table">
+        <tr><th>案件番号</th><td><input id="qrCaseNoInput" type="text" value="${meta.caseNo.replace(/"/g, '&quot;')}" /></td></tr>
+        <tr><th>発行日</th><td><input id="qrIssueDateInput" type="date" value="${meta.issueDate}" /></td></tr>
+        <tr><th>有効期限</th><td><input id="qrValidUntilInput" type="text" placeholder="発行日より30日" value="${meta.validUntil.replace(/"/g, '&quot;')}" /></td></tr>
+      </table>
+    `;
+    anchor.insertAdjacentElement('afterend', box);
+
+    const persistMeta = () => {
+      const key = (document.getElementById('qrCaseNoInput')?.value || caseNo || 'default').trim();
+      let all = {};
+      try { all = JSON.parse(localStorage.getItem(META_KEY) || '{}') || {}; } catch {}
+      all[key] = {
+        recipient: document.getElementById('qrRecipientInput')?.value || '',
+        subject: document.getElementById('qrSubjectInput')?.value || '',
+        note: document.getElementById('qrNoteInput')?.value || '',
+        caseNo: key,
+        issueDate: document.getElementById('qrIssueDateInput')?.value || '',
+        validUntil: document.getElementById('qrValidUntilInput')?.value || ''
+      };
+      localStorage.setItem(META_KEY, JSON.stringify(all));
+    };
+    box.querySelectorAll('input').forEach((inp) => {
+      inp.addEventListener('change', persistMeta);
+      inp.addEventListener('blur', persistMeta);
+    });
+  }
+
+  function markSummarySectionAndDedupToggle() {
+    const heading = Array.from(document.querySelectorAll('h1, h2, h3, h4')).find((el) =>
+      /加工区分別集計/.test(el.textContent || '')
+    );
+    const section = heading?.closest('section, div') || heading?.parentElement;
+    if (section && section !== document.body) {
+      section.classList.add('quote-summary-section');
+    }
+
+    const printBtn = Array.from(document.querySelectorAll('button')).find((b) => /印刷/.test(b.textContent || ''));
+    if (printBtn && !document.getElementById('toggleSummaryPrintBtn')) {
+      const wrap = document.createElement('span');
+      wrap.className = 'quote-dedup-controls';
+      wrap.innerHTML = `
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+          <input type="checkbox" id="toggleSummaryPrintBtn" />
+          印刷時に加工区分別集計を隠す（重複防止）
+        </label>
+      `;
+      printBtn.insertAdjacentElement('afterend', wrap);
+      const chk = document.getElementById('toggleSummaryPrintBtn');
+      chk.addEventListener('change', () => {
+        document.body.classList.toggle('hide-process-summary-print', chk.checked);
+      });
+    }
+  }
+
+  function init() {
+    ensureRecipientHeader();
+    markSummarySectionAndDedupToggle();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => setTimeout(init, 100));
+  } else {
+    setTimeout(init, 100);
+  }
+  window.addEventListener('storage', (e) => {
+    if (!e.key || e.key === SAVED_KEY || e.key.startsWith(PROCESS_KEY)) {
+      init();
+    }
+  });
+})();
+</script>
+<style id="hideQuoteDetailTableStyle">
+  .quote-detail-table-hidden {
+    display: none !important;
+  }
+</style>
+<script id="removeQuoteDetailTableModule">
+(() => {
+  function removeDetailTable() {
+    const summaryHeading = Array.from(document.querySelectorAll('h1, h2, h3, h4')).find((el) =>
+      /加工区分別集計/.test(el.textContent || '')
+    );
+
+    document.querySelectorAll('table').forEach((tbl) => {
+      const headText = tbl.tHead?.textContent || tbl.querySelector('tr')?.textContent || '';
+      const isDetail = /区分/.test(headText) && /品名/.test(headText) && /工数\(min\)/.test(headText);
+      if (!isDetail) return;
+
+      const wrapper = tbl.closest('section, .table-wrap, .table-responsive') || tbl;
+      if (summaryHeading && wrapper.compareDocumentPosition(summaryHeading) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        if (wrapper === tbl) tbl.remove();
+        else tbl.classList.add('quote-detail-table-hidden');
+      } else {
+        tbl.classList.add('quote-detail-table-hidden');
+      }
+    });
+  }
+
+  removeDetailTable();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => setTimeout(removeDetailTable, 120));
+  } else {
+    setTimeout(removeDetailTable, 120);
+  }
+
+  const mo = new MutationObserver(() => removeDetailTable());
+  mo.observe(document.body, { childList: true, subtree: true });
+})();
+</script>
+<style id="quoteDetailTotalStyle">
+  #quoteTotalSummaryBar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin: 8px 0 14px;
+    padding: 12px 16px;
+    border: 1.5px solid #102a43;
+    border-radius: 6px;
+    background: #f8fafc;
+  }
+  #quoteTotalSummaryBar .qt-label {
+    font-size: 0.85rem;
+    color: #486581;
+    font-weight: 600;
+  }
+  #quoteTotalSummaryBar .qt-amount {
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: #102a43;
+    font-variant-numeric: tabular-nums;
+  }
+  #quoteTotalSummaryBar .qt-sub {
+    font-size: 0.85rem;
+    color: #334e68;
+    font-variant-numeric: tabular-nums;
+  }
+  @media print {
+    #quoteTotalSummaryBar {
+      break-inside: avoid;
+      background: #fff;
+      border-color: #222;
+    }
+  }
+</style>
+
+<script id="quoteDetailTotalModule">
+(() => {
+  const KEY = 'steelcalc.newCase.processCosts.v1';
+  const BY_CASE_KEY = `${KEY}.byCase`;
+
+  const fmtYen = (n) => '¥' + Math.round(Number(n) || 0).toLocaleString('ja-JP');
+  const fmtNum = (n, d = 2) => Number(Number(n) || 0).toFixed(d);
+
+  function loadPayload() {
+    let main = null;
+    let map = {};
+    try { main = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
+    try { map = JSON.parse(localStorage.getItem(BY_CASE_KEY) || '{}') || {}; } catch {}
+
+    const q = new URLSearchParams(location.search);
+    const reqCase = (q.get('caseNo') || q.get('case') || document.getElementById('qrCaseNoInput')?.value || '').trim();
+    if (reqCase && Array.isArray(map[reqCase]?.items)) return map[reqCase];
+    if (main && Array.isArray(main.items)) return main;
+
+    const list = Object.values(map).filter((v) => v && Array.isArray(v.items));
+    if (list.length) {
+      list.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      return list[0];
+    }
+    return null;
+  }
+
+  function calcSub(r) {
+    const h = Number(r?.hours) || 0;
+    const q = Number(r?.qty) || 0;
+    const rate = Math.max(0, Math.round(Number(r?.rate) || 0));
+    const computed = Math.round((h > 0 ? h : q) * rate);
+    if (computed > 0) return computed;
+    if (Number.isFinite(Number(r?.subtotal)) && r.subtotal !== null) return Math.round(Number(r.subtotal));
+    return 0;
+  }
+
+  function applyDetailAndTotal() {
+    // 1) 「加工区分別集計」を見積明細へ改称し、「行数」列を「工数」へ変更
+    document.querySelectorAll('h1, h2, h3, h4, caption, label').forEach((el) => {
+      if (el.children.length === 0 && /加工区分別集計/.test(el.textContent || '')) {
+        el.textContent = el.textContent.replace(/加工区分別集計/g, '見積明細');
+      }
+      if (el.children.length === 0 && /印刷時に加工区分別集計を隠す/.test(el.textContent || '')) {
+        el.textContent = el.textContent.replace(/加工区分別集計/g, '見積明細');
+      }
+    });
+
+    const summaryTable = Array.from(document.querySelectorAll('table')).find((t) =>
+      /加工区分/.test(t.textContent || '') && /小計/.test(t.textContent || '')
+    );
+
+    if (summaryTable) {
+      summaryTable.querySelectorAll('thead th').forEach((th) => {
+        if ((th.textContent || '').trim() === '行数') th.textContent = '工数';
+      });
+      summaryTable.querySelectorAll('tbody tr').forEach((tr) => {
+        const cells = tr.cells;
+        if (!cells || cells.length < 4) return;
+        const hoursCell = cells[2];
+        const hoursText = (hoursCell?.textContent || '').trim();
+        const hoursNum = Number(hoursText.replace(/[^\d.]/g, '')) || 0;
+        cells[1].textContent = `${fmtNum(hoursNum, 2)} h`;
+      });
+    }
+
+    // 2) 合計金額を明細の上（宛名ヘッダ直後）に表示
+    const payload = loadPayload();
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    const totalSubtotal = items.reduce((s, r) => s + calcSub(r), 0);
+    const totalTax = Math.round(totalSubtotal * 0.1);
+    const totalInclTax = totalSubtotal + totalTax;
+    const totalHours = items.reduce((s, r) => s + (Number(r.hours) || 0), 0);
+
+    let bar = document.getElementById('quoteTotalSummaryBar');
+    if (!bar) {
+      bar = document.createElement('section');
+      bar.id = 'quoteTotalSummaryBar';
+      const anchor =
+        document.getElementById('quoteRecipientHeader') ||
+        summaryTable?.previousElementSibling ||
+        summaryTable;
+      if (anchor) anchor.insertAdjacentElement('afterend', bar);
+    }
+
+    if (bar) {
+      bar.innerHTML = `
+        <div>
+          <div class="qt-label">御見積合計金額（税込・10%）</div>
+          <div class="qt-amount">${fmtYen(totalInclTax)}</div>
+        </div>
+        <div style="text-align:right;">
+          <div class="qt-sub">税抜小計: <strong>${fmtYen(totalSubtotal)}</strong> ／ 消費税: <strong>${fmtYen(totalTax)}</strong></div>
+          <div class="qt-sub">合計工数: <strong>${fmtNum(totalHours, 2)} h</strong>（${Math.round(totalHours * 60)} min）</div>
+        </div>
+      `;
+    }
+  }
+
+  applyDetailAndTotal();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => setTimeout(applyDetailAndTotal, 180));
+  } else {
+    setTimeout(applyDetailAndTotal, 180);
+  }
+  document.getElementById('importProcessCostsBtn')?.addEventListener('click', () => setTimeout(applyDetailAndTotal, 180));
+  window.addEventListener('storage', (e) => {
+    if (!e.key || e.key.startsWith(KEY)) setTimeout(applyDetailAndTotal, 100);
+  });
+})();
+</script>
 </body>
 </html>
