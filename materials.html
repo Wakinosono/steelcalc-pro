@@ -110,6 +110,10 @@
         </select>
         <button class="btn btn-outline" type="button" id="applySpecToLabelBtn">表示名に反映</button>
       </div>
+      <div id="linkedSpecDetail" style="margin-top:10px;padding:10px 12px;border:1px solid #d9e0e6;border-radius:6px;background:#f8fafc;font-size:0.86rem;color:#334e68;">
+        寸法プリセットを選ぶと、ここに代表肉厚・用途が表示されます。
+      </div>
+      </div>
     </section>
   </main>
 
@@ -222,61 +226,98 @@
 
     render();
   </script>
+  
   <script type="module">
     import { loadSteelSpecs } from './packages/shared/steelSpecs.mjs';
 
     const categoryInput = document.getElementById('categoryInput');
     const codeInput = document.getElementById('codeInput');
-    const labelInput = document.getElementById('labelInput');
+    const labelInput =
+      document.getElementById('labelInput') ||
+      document.querySelector('#matForm input[name="label"]') ||
+      document.querySelector('#matForm input[placeholder*="表示名"], #matForm input[placeholder*="用途"]');
     const specSelect = document.getElementById('linkedSpecSelect');
     const specMeta = document.getElementById('linkedSpecMeta');
+    const specDetail = document.getElementById('linkedSpecDetail');
     const applyBtn = document.getElementById('applySpecToLabelBtn');
+
+    function pickSpecParts(s, cat) {
+      const kind = String(s?.kind ?? '').trim();
+      const size = String(s?.size ?? s?.dimension ?? '').trim();
+      const baseLabel = String(s?.label ?? '').trim() || [kind, size].filter(Boolean).join(' ');
+      const ssSpec = String(s?.ssSpec ?? s?.ss ?? '').trim();
+      const susSpec = String(s?.susSpec ?? s?.sus ?? '').trim();
+      const usage = String(s?.usage ?? s?.note ?? '').trim();
+      const thickness = (cat === 'SUS' ? (susSpec || ssSpec) : (ssSpec || susSpec)) || '仕様未設定';
+      return { baseLabel, ssSpec, susSpec, usage, thickness };
+    }
 
     function renderLinkedSpecs() {
       if (!specSelect) return;
       const specs = loadSteelSpecs(localStorage);
       const cat = categoryInput?.value || 'SS';
       const code = (codeInput?.value || '').trim();
+      const prevIdx = specSelect.value;
 
-      specSelect.innerHTML = [
-        '<option value="">-- 寸法プリセットを選択して表示名へ反映 --</option>',
-        ...specs.map((s) => {
-          const thickness = cat === 'SUS' ? s.susSpec : s.ssSpec;
-          const text = `[${cat}] ${s.label} / ${thickness}`;
-          const val = `${s.label} (${thickness})`;
-          return `<option value="${val.replace(/"/g, '&quot;')}">${text.replace(/</g, '&lt;')}</option>`;
-        })
-      ].join('');
+      const options = ['<option value="">-- 寸法プリセットを選択 --</option>'];
+      specs.forEach((s, idx) => {
+        const p = pickSpecParts(s, cat);
+        if (!p.baseLabel && !p.thickness) return;
+        const text = `[${cat}] ${p.baseLabel} | 肉厚: ${p.thickness}${p.usage ? ` | ${p.usage}` : ''}`;
+        options.push(`<option value="${idx}">${text.replace(/</g, '&lt;')}</option>`);
+      });
+
+      specSelect.innerHTML = options.join('');
+      if (prevIdx !== '' && Number(prevIdx) < specs.length) {
+        specSelect.value = prevIdx;
+      }
 
       if (specMeta) {
         specMeta.textContent = `連動中: ${code || '未選択'}（区分: ${cat} / ${specs.length}件）`;
       }
+      renderSelectedDetail(specs, cat);
     }
 
-    const resolvedLabelInput =
-      labelInput ||
-      document.querySelector('#matForm input[name="label"]') ||
-      document.querySelector('#matForm input[placeholder*="表示名"], #matForm input[placeholder*="用途"]');
+    function renderSelectedDetail(specsSource, catOverride) {
+      if (!specDetail || !specSelect) return;
+      const specs = specsSource || loadSteelSpecs(localStorage);
+      const cat = catOverride || categoryInput?.value || 'SS';
+      const idx = Number(specSelect.value);
+      if (specSelect.value === '' || !Number.isInteger(idx) || !specs[idx]) {
+        specDetail.textContent = '寸法プリセットを選ぶと、ここに代表肉厚・用途が表示されます。';
+        return;
+      }
+      const p = pickSpecParts(specs[idx], cat);
+      specDetail.innerHTML =
+        `<strong>${p.baseLabel}</strong>` +
+        ` ／ SS: ${p.ssSpec || '—'} ／ SUS: ${p.susSpec || '—'}` +
+        (p.usage ? `<br><span style="color:#52606d;">用途: ${p.usage}</span>` : '');
+    }
 
     function applySelectedSpecToLabel() {
-      if (!specSelect?.value || !resolvedLabelInput) return;
+      if (!specSelect || specSelect.value === '' || !labelInput) return;
+      const specs = loadSteelSpecs(localStorage);
+      const cat = categoryInput?.value || 'SS';
+      const idx = Number(specSelect.value);
+      const item = specs[idx];
+      if (!item) return;
+      const p = pickSpecParts(item, cat);
       const code = (codeInput?.value || '').trim();
-      const nextVal = code ? `${code} ${specSelect.value}` : specSelect.value;
-      resolvedLabelInput.value = nextVal;
-      resolvedLabelInput.dispatchEvent(new Event('input', { bubbles: true }));
-      resolvedLabelInput.dispatchEvent(new Event('change', { bubbles: true }));
+      const summary = `${p.baseLabel} (${p.thickness})${p.usage ? ` - ${p.usage}` : ''}`;
+      labelInput.value = code ? `${code} ${summary}` : summary;
+      labelInput.dispatchEvent(new Event('input', { bubbles: true }));
+      labelInput.dispatchEvent(new Event('change', { bubbles: true }));
+      renderSelectedDetail(specs, cat);
     }
 
-    specSelect?.addEventListener('change', applySelectedSpecToLabel);
-    applyBtn?.addEventListener('click', applySelectedSpecToLabel);
-    window.addEventListener('storage', (e) => {
-      if (e.key === 'steelcalc.steelSpecs.v1' || e.key === 'steelcalc.materials.v1') {
-        renderLinkedSpecs();
-      }
+    specSelect?.addEventListener('change', () => {
+      renderSelectedDetail();
+      applySelectedSpecToLabel();
     });
-
+    applyBtn?.addEventListener('click', applySelectedSpecToLabel);
     categoryInput?.addEventListener('change', renderLinkedSpecs);
     codeInput?.addEventListener('input', renderLinkedSpecs);
+
     renderLinkedSpecs();
   </script>
 </body>
