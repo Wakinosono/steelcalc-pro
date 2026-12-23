@@ -27,10 +27,31 @@ Set-Location C:\Users\user\Desktop\steelcale
     .btn-outline { background: #fff; color: var(--accent); }
     .actions { display: flex; gap: 6px; flex-wrap: wrap; }
     .empty { text-align: center; color: var(--muted); padding: 28px; }
+      .nav-drawer { display: none; position: fixed; top: 0; left: 0; width: 260px; height: 100vh; background: #0f172a; color: #fff; padding: 16px; z-index: 50; flex-direction: column; gap: 8px; box-shadow: 4px 0 18px rgba(0,0,0,.25); font-family: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
+    .nav-drawer.open { display: flex; }
+    .nav-drawer a { color: #fff; text-decoration: none; padding: 9px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); font-size: 13px; }
+    .nav-drawer a:hover { background: rgba(255,255,255,.12); }
+    .nav-backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 40; }
+    .nav-backdrop.open { display: block; }
+    .menu-toggle-btn { padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(15,23,42,.25); background: #fff; color: #0f4c81; font-size: 12px; cursor: pointer; }
+    @media print { .nav-drawer, .nav-backdrop, .menu-toggle-btn, #menuToggleBtn { display: none !important; } }
   </style>
 </head>
 <body>
+  <div class="nav-backdrop" id="navBackdrop"></div>
+  <nav class="nav-drawer" id="navDrawer" aria-label="システムメニュー">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <strong>SteelCalc Pro</strong>
+      <button class="menu-toggle-btn" type="button" id="menuCloseBtn" style="padding:3px 8px;">✕</button>
+    </div>
+    <a href="./index.html">案件一覧</a>
+    <a href="./new-case.html">+ 新規案件登録</a>
+    <a href="./customers.html">顧客管理</a>
+    <a href="./cut-list-print-preview-52.html">切断表プレビュー</a>
+    <a href="./quote-invoice-print-preview.html">見積書・請求書</a>
+  </nav>
   <header>
+    <button class="menu-toggle-btn" type="button" id="menuToggleBtn" aria-expanded="false" aria-controls="navDrawer">☰ メニュー</button>
     <h1>SteelCalc Pro — 案件一覧</h1>
     <a href="./quote-invoice-print-preview.html">見積書・請求書画面へ</a>
   </header>
@@ -140,6 +161,23 @@ Set-Location C:\Users\user\Desktop\steelcale
 
     [searchInput, materialFilter, judgeFilter, sortModeSelect].forEach(el => el.addEventListener('input', render));
     render();
+  </script>
+<script>
+    (function () {
+      const navDrawer = document.getElementById('navDrawer');
+      const navBackdrop = document.getElementById('navBackdrop');
+      const menuCloseBtn = document.getElementById('menuCloseBtn');
+      const toggleBtns = document.querySelectorAll('.menu-toggle-btn, #menuToggleBtn');
+      function setMenuOpen(open) {
+        navDrawer?.classList.toggle('open', open);
+        navBackdrop?.classList.toggle('open', open);
+        toggleBtns.forEach(btn => btn.setAttribute('aria-expanded', String(open)));
+      }
+      toggleBtns.forEach(btn => btn.addEventListener('click', () => setMenuOpen(true)));
+      menuCloseBtn?.addEventListener('click', () => setMenuOpen(false));
+      navBackdrop?.addEventListener('click', () => setMenuOpen(false));
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenuOpen(false); });
+    })();
   </script>
 </body>
 </html>
