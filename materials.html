@@ -253,10 +253,26 @@
       }
     }
 
-    applyBtn?.addEventListener('click', () => {
-      if (!specSelect?.value || !labelInput) return;
+    const resolvedLabelInput =
+      labelInput ||
+      document.querySelector('#matForm input[name="label"]') ||
+      document.querySelector('#matForm input[placeholder*="表示名"], #matForm input[placeholder*="用途"]');
+
+    function applySelectedSpecToLabel() {
+      if (!specSelect?.value || !resolvedLabelInput) return;
       const code = (codeInput?.value || '').trim();
-      labelInput.value = code ? `${code} ${specSelect.value}` : specSelect.value;
+      const nextVal = code ? `${code} ${specSelect.value}` : specSelect.value;
+      resolvedLabelInput.value = nextVal;
+      resolvedLabelInput.dispatchEvent(new Event('input', { bubbles: true }));
+      resolvedLabelInput.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    specSelect?.addEventListener('change', applySelectedSpecToLabel);
+    applyBtn?.addEventListener('click', applySelectedSpecToLabel);
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'steelcalc.steelSpecs.v1' || e.key === 'steelcalc.materials.v1') {
+        renderLinkedSpecs();
+      }
     });
 
     categoryInput?.addEventListener('change', renderLinkedSpecs);
