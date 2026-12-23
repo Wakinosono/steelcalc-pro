@@ -38,7 +38,8 @@
   </style>
 </head>
 <body>
-  <div class="nav-backdrop" id="navBackdrop"></div>
+      
+    <div class="nav-backdrop" id="navBackdrop"></div>
   <nav class="nav-drawer" id="navDrawer" aria-label="システムメニュー">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
       <strong>SteelCalc Pro</strong>
@@ -98,7 +99,9 @@
       </div>
 
       <hr style="border:none;border-top:1px solid var(--line);margin:18px 0;" />
-      <h2 style="margin:0 0 6px;font-size:1rem;">切断明細の個別追加（案件ごとの切断表）</h2>
+      <h2 style="margin:0 0 6px;font-size:1rem;">
+
+    切断明細の個別追加（案件ごとの切断表）</h2>
       <div class="builder-row">
         <label>鋼種
           <select id="lineMaterial">
@@ -171,6 +174,47 @@
       </div>
       <div id="newCaseThicknessDisplay" style="margin-top:8px;padding:8px 12px;border:1px solid #d9e0e6;border-radius:6px;background:#f8fafc;font-size:0.86rem;color:#334e68;">
         選択中肉厚: —
+      </div>
+    </section>
+      
+      
+      <section class="panel" id="processCostPanel" style="margin-top:12px;">
+      <div class="toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:1rem;">加工工数・単価設定（見積連動）</h2>
+        <span id="processCostSummary" style="font-size:0.88rem;color:#334e68;">
+          合計個数: <strong>0</strong> ／ 合計時間: <strong>0.00 h</strong> ／ 合計金額: <strong>¥0</strong>
+        </span>
+      </div>
+      <div style="overflow:auto;margin-top:10px;">
+        <table style="width:100%;border-collapse:collapse;font-size:0.9rem;">
+          <thead>
+            <tr>
+              <th style="text-align:left;width:120px;padding:6px;border-bottom:1px solid #d9e0e6;">加工項目</th>
+              <th style="text-align:right;width:100px;padding:6px;border-bottom:1px solid #d9e0e6;">個数</th>
+              <th style="text-align:right;width:155px;padding:6px;border-bottom:1px solid #d9e0e6;">作業単価（1/円）</th>
+              <th style="text-align:right;width:120px;padding:6px;border-bottom:1px solid #d9e0e6;">時間 (h)</th>
+              <th style="text-align:right;width:135px;padding:6px;border-bottom:1px solid #d9e0e6;">小計 (円)</th>
+              <th style="text-align:left;padding:6px;border-bottom:1px solid #d9e0e6;">備考</th>
+            </tr>
+          </thead>
+          <tbody id="processCostTbody"></tbody>
+          <tfoot>
+            <tr>
+              <td style="padding:8px 6px;font-weight:700;border-top:2px solid #cbd2d9;">合計</td>
+              <td id="processTotalQty" style="padding:8px 6px;text-align:right;font-weight:700;border-top:2px solid #cbd2d9;">0</td>
+              <td style="padding:8px 6px;border-top:2px solid #cbd2d9;"></td>
+              <td id="processTotalHours" style="padding:8px 6px;text-align:right;font-weight:700;border-top:2px solid #cbd2d9;">0.00 h</td>
+              <td id="processTotalAmount" style="padding:8px 6px;text-align:right;font-weight:700;border-top:2px solid #cbd2d9;">¥0</td>
+              <td style="padding:8px 6px;border-top:2px solid #cbd2d9;font-size:0.82rem;color:#52606d;">変更は自動で保存され、見積書へ反映できます。</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center;">
+        <button class="btn btn-outline" type="button" id="addProcessRowBtn">+ 行を追加</button>
+        <button class="btn btn-outline" type="button" id="resetProcessCostsBtn">単価を初期値に戻す</button>
+        <button class="btn" type="button" id="sendProcessToQuoteBtn">見積書へ反映して開く</button>
+        <span id="processCostNotice" style="font-size:0.84rem;color:#1f6feb;"></span>
       </div>
     </section>
   </main>
@@ -802,6 +846,344 @@
   });
 
   renderSpecs();
+</script>
+<script id="processCostModule">
+(() => {
+  const PROCESS_KEY = 'steelcalc.newCase.processCosts.v1';
+  const DEFAULT_ROWS = [
+    { id: 'drilling',  label: '穴開け',   qty: 0, rate: 4500, hours: 0, note: '', isCustom: false },
+    { id: 'tapping',   label: 'タップ',   qty: 0, rate: 5000, hours: 0, note: '', isCustom: false },
+    { id: 'welding',   label: '溶接',     qty: 0, rate: 6000, hours: 0, note: '', isCustom: false },
+    { id: 'assembly',  label: '組み立て', qty: 0, rate: 5000, hours: 0, note: '', isCustom: false },
+    { id: 'other',     label: 'その他',   qty: 0, rate: 4500, hours: 0, note: '', isCustom: false }
+  ];
+
+  const panel = document.getElementById('processCostPanel');
+  const tbody = document.getElementById('processCostTbody');
+  const totalQtyEl = document.getElementById('processTotalQty');
+  const totalHoursEl = document.getElementById('processTotalHours');
+  const totalAmountEl = document.getElementById('processTotalAmount');
+  const summaryEl = document.getElementById('processCostSummary');
+  const noticeEl = document.getElementById('processCostNotice');
+  const addRowBtn = document.getElementById('addProcessRowBtn');
+  const resetBtn = document.getElementById('resetProcessCostsBtn');
+  const sendBtn = document.getElementById('sendProcessToQuoteBtn');
+
+  if (!tbody) return;
+
+  // 列数に合わせてヘッダ／フッタの操作列を補完
+  const theadRow = panel?.querySelector('thead tr');
+  if (theadRow && !theadRow.querySelector('[data-col="actions"]')) {
+    const th = document.createElement('th');
+    th.dataset.col = 'actions';
+    th.style.cssText = 'text-align:center;width:110px;padding:6px;border-bottom:1px solid #d9e0e6;';
+    th.textContent = '行操作';
+    theadRow.appendChild(th);
+  }
+  const tfootRow = panel?.querySelector('tfoot tr');
+  if (tfootRow && !tfootRow.querySelector('[data-col="actions"]')) {
+    const td = document.createElement('td');
+    td.dataset.col = 'actions';
+    td.style.cssText = 'padding:8px 6px;border-top:2px solid #cbd2d9;';
+    tfootRow.appendChild(td);
+  }
+
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, (m) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+  }
+
+  function getCaseNo() {
+    const el = document.getElementById('caseNo') || document.querySelector('input[value^="Q-"], input[name*="caseNo" i], input[id*="caseNo" i]');
+    return (el?.value || '').trim();
+  }
+
+  function calcSubtotal(row) {
+    const h = Number(row.hours) || 0;
+    const q = Number(row.qty) || 0;
+    const r = Math.max(0, Math.round(Number(row.rate) || 0));
+    const basis = h > 0 ? h : q;
+    return Math.round(basis * r);
+  }
+
+  function makeCustomRow(seed = 0) {
+    const stamp = `${Date.now().toString(36)}_${seed}_${Math.random().toString(36).slice(2, 6)}`;
+    return {
+      id: `custom_${stamp}`,
+      label: '追加加工',
+      qty: 0,
+      rate: 5000,
+      hours: 0,
+      note: '',
+      isCustom: true
+    };
+  }
+
+  function normalizeRow(it, i = 0) {
+    const base = DEFAULT_ROWS[i] || { id: `custom_${i}`, label: '追加加工', rate: 5000, isCustom: true };
+    const isCustom = typeof it?.isCustom === 'boolean'
+      ? it.isCustom
+      : (!DEFAULT_ROWS.some((d) => d.id === it?.id) && i >= DEFAULT_ROWS.length);
+    return {
+      id: String(it?.id || base.id || `row_${i}`),
+      label: String(it?.label ?? base.label ?? '追加加工'),
+      qty: Number.isFinite(Number(it?.qty)) ? Math.max(0, Number(it.qty)) : 0,
+      rate: Number.isFinite(Number(it?.rate)) ? Math.max(0, Math.round(Number(it.rate))) : base.rate,
+      hours: Number.isFinite(Number(it?.hours)) ? Math.max(0, Number(it.hours)) : 0,
+      note: String(it?.note || ''),
+      isCustom
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PROCESS_KEY) || '{}');
+      if (Array.isArray(raw.items) && raw.items.length > 0) {
+        return raw.items.map((it, i) => normalizeRow(it, i));
+      }
+      return DEFAULT_ROWS.map((r) => ({ ...r }));
+    } catch {
+      return DEFAULT_ROWS.map((r) => ({ ...r }));
+    }
+  }
+
+  function saveState(items) {
+    const totalQty = items.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+    const totalHours = items.reduce((s, r) => s + (Number(r.hours) || 0), 0);
+    const totalAmount = items.reduce((s, r) => s + calcSubtotal(r), 0);
+    const payload = {
+      caseNo: getCaseNo(),
+      updatedAt: new Date().toISOString(),
+      totalQty: Number(totalQty.toFixed(2)),
+      totalHours: Number(totalHours.toFixed(2)),
+      totalAmount,
+      items: items.map((r) => ({
+        ...r,
+        rate: Math.max(0, Math.round(Number(r.rate) || 0)),
+        subtotal: calcSubtotal(r)
+      }))
+    };
+    try {
+      localStorage.setItem(PROCESS_KEY, JSON.stringify(payload));
+      if (payload.caseNo) {
+        const byCaseKey = `${PROCESS_KEY}.byCase`;
+        const map = JSON.parse(localStorage.getItem(byCaseKey) || '{}') || {};
+        map[payload.caseNo] = payload;
+        localStorage.setItem(byCaseKey, JSON.stringify(map));
+      }
+      window.dispatchEvent(new StorageEvent('storage', { key: PROCESS_KEY }));
+    } catch {}
+    return payload;
+  }
+
+  function fmtYen(n) {
+    return '¥' + Math.round(Number(n) || 0).toLocaleString('ja-JP');
+  }
+
+  let state = loadState();
+
+  function updateTotals() {
+    const totalQty = state.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+    const totalHours = state.reduce((s, r) => s + (Number(r.hours) || 0), 0);
+    const totalAmount = state.reduce((s, r) => s + calcSubtotal(r), 0);
+
+    state.forEach((r, idx) => {
+      const subEl = document.getElementById(`processSubtotal_${idx}`);
+      if (subEl) subEl.textContent = fmtYen(calcSubtotal(r));
+    });
+
+    if (totalQtyEl) totalQtyEl.textContent = String(Number(totalQty.toFixed(2)));
+    if (totalHoursEl) totalHoursEl.textContent = `${Number(totalHours.toFixed(4))} h`;
+    if (totalAmountEl) totalAmountEl.textContent = fmtYen(totalAmount);
+    if (summaryEl) {
+      summaryEl.innerHTML =
+        `合計個数: <strong>${Number(totalQty.toFixed(2))}</strong> ／ ` +
+        `合計時間: <strong>${Number(totalHours.toFixed(4))} h</strong> ／ ` +
+        `合計金額: <strong>${fmtYen(totalAmount)}</strong>`;
+    }
+    saveState(state);
+  }
+
+  function render() {
+    tbody.innerHTML = state.map((r, idx) => `
+      <tr>
+        <td style="padding:6px;border-bottom:1px solid #e6ebf1;font-weight:600;">
+          ${r.isCustom
+            ? `<input type="text" value="${esc(r.label)}" data-idx="${idx}" data-field="label" placeholder="項目名（例: 面取り）" style="width:100%;padding:4px 6px;" />`
+            : esc(r.label)}
+        </td>
+        <td style="padding:6px;border-bottom:1px solid #e6ebf1;text-align:right;">
+          <input type="number" step="1" min="0" value="${r.qty}" data-idx="${idx}" data-field="qty"
+                 style="width:84px;text-align:right;padding:4px 6px;" />
+        </td>
+        <td style="padding:6px;border-bottom:1px solid #e6ebf1;text-align:right;">
+          <input type="text" inputmode="numeric" autocomplete="off" value="${Math.max(0, Math.round(Number(r.rate) || 0))}" data-idx="${idx}" data-field="rate" placeholder="例: 4523" style="width:125px;text-align:right;padding:4px 6px;" />
+        </td>
+        <td style="padding:6px;border-bottom:1px solid #e6ebf1;text-align:right;">
+          <input type="number" step="0.25" min="0" value="${r.hours}" data-idx="${idx}" data-field="hours"
+                 style="width:96px;text-align:right;padding:4px 6px;" />
+        </td>
+        <td id="processSubtotal_${idx}" style="padding:6px;border-bottom:1px solid #e6ebf1;text-align:right;white-space:nowrap;">
+          ${fmtYen(calcSubtotal(r))}
+        </td>
+        <td style="padding:6px;border-bottom:1px solid #e6ebf1;">
+          <input type="text" value="${esc(r.note)}" data-idx="${idx}" data-field="note"
+                 placeholder="例: M10×8箇所 / 仮付け含む" style="width:100%;padding:4px 6px;" />
+        </td>
+        <td style="padding:6px;border-bottom:1px solid #e6ebf1;text-align:center;white-space:nowrap;">
+          <button class="btn btn-outline" type="button" data-insert-after="${idx}" style="padding:2px 6px;font-size:12px;">+挿入</button>
+          ${r.isCustom
+            ? `<button class="btn btn-danger" type="button" data-remove-row="${idx}" style="padding:2px 6px;font-size:12px;margin-left:4px;">削除</button>`
+            : ''}
+        </td>
+      </tr>
+    `).join('');
+
+    function parseHoursInput(raw) {
+      const normalized = String(raw ?? '')
+        .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+        .replace(/．/g, '.')
+        .replace(/(時間|h|H|,|\s)/g, '')
+        .trim();
+      if (normalized === '' || normalized === '-' || normalized === '.') return 0;
+      const num = Number(normalized);
+      return Number.isFinite(num) ? Math.max(0, num) : 0;
+    }
+
+    function parseRateInput(raw) {
+      const normalized = String(raw ?? '')
+        .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+        .replace(/[¥￥円,\s]/g, '')
+        .trim();
+      if (normalized === '' || normalized === '-') return 0;
+      const num = Number(normalized);
+      return Number.isFinite(num) ? Math.max(0, Math.round(num)) : 0;
+    }
+
+    tbody.querySelectorAll('input').forEach((inp) => {
+      const commit = (finalize = false) => {
+        const idx = Number(inp.dataset.idx);
+        const field = inp.dataset.field;
+        if (!state[idx]) return;
+        if (field === 'label' || field === 'note') {
+          state[idx][field] = inp.value;
+          updateTotals();
+          return;
+        }
+        if (field === 'rate') {
+          const parsed = parseRateInput(inp.value);
+          state[idx].rate = parsed;
+          if (finalize) inp.value = String(parsed);
+          updateTotals();
+          return;
+        }
+        if (field === 'hours') {
+          const parsedHours = parseHoursInput(inp.value);
+          state[idx].hours = parsedHours;
+          if (finalize) inp.value = String(parsedHours);
+          updateTotals();
+          return;
+        }
+        state[idx][field] = Math.max(0, Number(inp.value) || 0);
+        updateTotals();
+      };
+
+      inp.addEventListener('input', () => commit(false));
+      inp.addEventListener('change', () => commit(true));
+      inp.addEventListener('blur', () => commit(true));
+      inp.addEventListener('paste', () => setTimeout(() => commit(true), 0));
+    });
+
+    tbody.querySelectorAll('[data-insert-after]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.insertAfter);
+        state.splice(idx + 1, 0, makeCustomRow(idx + 1));
+        render();
+        if (noticeEl) noticeEl.textContent = `${idx + 2}行目に加工項目を追加しました。`;
+      });
+    });
+
+    tbody.querySelectorAll('[data-remove-row]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.removeRow);
+        if (!state[idx]?.isCustom) return;
+        state.splice(idx, 1);
+        render();
+        if (noticeEl) noticeEl.textContent = '追加行を削除しました。';
+      });
+    });
+
+    updateTotals();
+  }
+
+  addRowBtn?.addEventListener('click', () => {
+    state.push(makeCustomRow(state.length));
+    render();
+    if (noticeEl) noticeEl.textContent = '末尾に加工項目を追加しました。';
+  });
+
+  resetBtn?.addEventListener('click', () => {
+    const defaultMap = new Map(DEFAULT_ROWS.map((d) => [d.id, d.rate]));
+    state = state.map((r) => ({
+      ...r,
+      rate: defaultMap.has(r.id) ? defaultMap.get(r.id) : 5000
+    }));
+    render();
+    if (noticeEl) noticeEl.textContent = '各加工項目の作業単価（1/円）を初期値に戻しました。';
+  });
+
+  sendBtn?.addEventListener('click', () => {
+    const payload = saveState(state);
+    if (noticeEl) noticeEl.textContent = `見積連携用データを保存しました（${payload.totalQty}個 / ${payload.totalHours.toFixed(2)}h / ${fmtYen(payload.totalAmount)}）。`;
+    const quoteLink = Array.from(document.querySelectorAll('a[href]')).find((a) =>
+      /見積書|quote|invoice/i.test(a.textContent || '') || /quote|invoice/i.test(a.getAttribute('href') || '')
+    );
+    window.location.href = quoteLink?.href || './quote-invoice-print-preview.html';
+  });
+
+  render();
+})();
+</script>
+<script id="placeProcessCostBelowFieldMemo">
+(() => {
+  function placeBelowFieldMemo() {
+    const panel = document.getElementById('processCostPanel');
+    if (!panel) return;
+
+    // 重複パネルがあれば削除
+    document.querySelectorAll('#processCostPanel').forEach((el, idx) => {
+      if (idx > 0) el.remove();
+    });
+
+    const memoNode =
+      document.getElementById('fieldMemo') ||
+      document.getElementById('siteMemo') ||
+      Array.from(document.querySelectorAll('label, h2, h3, legend, textarea, input')).find((el) => {
+        if (el === panel || panel.contains(el)) return false;
+        const text = `${el.textContent || ''} ${el.placeholder || ''} ${el.name || ''} ${el.id || ''}`;
+        return /現場メモ・特記事項|現場メモ|fieldMemo|siteMemo/i.test(text);
+      });
+
+    if (!memoNode) return;
+
+    // 案件番号〜現場メモを包む同一フォーム/セクション内の直系ブロックを特定
+    let anchor = memoNode.closest('.field, .form-group, .form-row, .field-group, fieldset') || memoNode;
+    while (anchor.parentElement && anchor.parentElement !== panel.parentElement) {
+      const parent = anchor.parentElement;
+      if (parent.matches('section.panel, .panel, form, main')) break;
+      anchor = parent;
+    }
+
+    if (anchor && anchor.parentNode && anchor.nextElementSibling !== panel) {
+      anchor.parentNode.insertBefore(panel, anchor.nextElementSibling);
+    }
+  }
+
+  placeBelowFieldMemo();
+  window.addEventListener('DOMContentLoaded', placeBelowFieldMemo);
+  window.addEventListener('load', () => setTimeout(placeBelowFieldMemo, 50));
+})();
 </script>
 </body>
 </html>
