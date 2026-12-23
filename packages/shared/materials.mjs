@@ -1,11 +1,11 @@
 ﻿export const MATERIALS_KEY = 'steelcalc.materials.v1';
 
 export const DEFAULT_MATERIALS = [
-  { code: 'SS400', label: 'SS400（一般構造用）', category: 'SS', rank: 1 },
-  { code: 'SM490A', label: 'SM490A（溶接構造用）', category: 'SS', rank: 2 },
-  { code: 'SUS304', label: 'SUS304（オーステナイト系）', category: 'SUS', rank: 3 },
-  { code: 'SUS316', label: 'SUS316（耐食・海水系）', category: 'SUS', rank: 4 },
-  { code: '不明', label: '不明（現物確認要）', category: '不明', rank: 9 }
+  { code: 'SS400', thickness: '3.2', note: '一般構造用・定番', label: '一般構造用・定番', category: 'SS', rank: 1 },
+  { code: 'SM490A', thickness: '6.0', note: '溶接構造用', label: '溶接構造用', category: 'SS', rank: 2 },
+  { code: 'SUS304', thickness: '2.0', note: 'オーステナイト系', label: 'オーステナイト系', category: 'SUS', rank: 3 },
+  { code: 'SUS316', thickness: '3.0', note: '耐食・海水系', label: '耐食・海水系', category: 'SUS', rank: 4 },
+  { code: '不明', thickness: '', note: '現物確認要', label: '現物確認要', category: '不明', rank: 9 }
 ];
 
 export function normalizeMaterialItem(item, index = 0) {
@@ -18,8 +18,10 @@ export function normalizeMaterialItem(item, index = 0) {
   const rank = Number.isFinite(Number(item?.rank))
     ? Number(item.rank)
     : (category === 'SS' ? 1 : category === 'SUS' ? 2 : 9) + index * 0.01;
-  const label = String(item?.label ?? '').trim() || code;
-  return { code, label, category, rank };
+  const thickness = String(item?.thickness ?? '').trim();
+  const note = String(item?.note ?? item?.label ?? '').trim();
+  const label = note || [code, thickness ? `t${thickness}` : ''].filter(Boolean).join(' ');
+  return { code, thickness, note, label, category, rank };
 }
 
 export function loadMaterials(storage = globalThis.localStorage) {

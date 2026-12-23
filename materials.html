@@ -68,9 +68,13 @@
   <main>
     <section class="panel">
       <h2 style="margin:0 0 10px;font-size:1.05rem;">材料名の登録・更新</h2>
-      <form class="form-grid" id="matForm">
-        <label>材料名コード* <input id="codeInput" required placeholder="SS400 / SKD11" /></label>
-        <label>表示名・用途 <input id="labelInput" placeholder="例: SKD11（冷間ダイス鋼）" /></label>
+            <form class="form-grid" id="matForm" style="grid-template-columns:150px 150px 115px 95px 1fr auto;">
+        <label>材料名* <input id="codeInput" required placeholder="SS400 / SUS304" /></label>
+        <label>肉厚
+          <select id="thicknessSelect">
+            <option value="">-- 選択 --</option>
+          </select>
+        </label>
         <label>区分
           <select id="categoryInput">
             <option value="SS">SS</option>
@@ -79,6 +83,7 @@
           </select>
         </label>
         <label>ランク <input id="rankInput" type="number" step="0.1" value="5" /></label>
+        <label>備考欄 <input id="noteInput" placeholder="用途・現物確認メモなど" /></label>
         <button class="btn" type="submit">保存</button>
       </form>
       <div class="notice" id="noticeBox"></div>
@@ -88,14 +93,16 @@
       <div class="toolbar">
         <h2 style="margin:0;font-size:1.05rem;">登録済み材料名一覧</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <label class="btn btn-outline" style="flex-direction:row;align-items:center;gap:6px;margin:0;cursor:pointer;">
+            CSV取込
+            <input type="file" id="importCsvInput" accept=".csv,text/csv" style="display:none;" />
+          </label>
           <button class="btn btn-outline" type="button" id="exportJsonBtn">JSON書出</button>
           <button class="btn btn-outline" type="button" id="resetBtn">初期値に戻す</button>
         </div>
       </div>
       <table>
-        <thead>
-          <tr><th>コード</th><th>表示名・用途</th><th>区分</th><th class="num">ランク</th><th>操作</th></tr>
-        </thead>
+        <thead><tr><th>材料名</th><th>肉厚</th><th>区分</th><th class="num">ランク</th><th>備考欄</th><th>操作</th></tr></thead>
         <tbody id="matTableBody"></tbody>
       </table>
     </section>
@@ -117,13 +124,19 @@
     </section>
   </main>
 
-  <script type="module">
+    <script type="module">
     import { MATERIALS_KEY, DEFAULT_MATERIALS, loadMaterials, saveMaterials } from './packages/shared/materials.mjs';
+    import { loadSteelSpecs } from './packages/shared/steelSpecs.mjs';
 
     const codeInput = document.getElementById('codeInput');
-    const labelInput = document.getElementById('labelInput');
+    const thicknessSelect = document.getElementById('thicknessSelect');
     const categoryInput = document.getElementById('categoryInput');
     const rankInput = document.getElementById('rankInput');
+    const noteInput = document.getElementById('noteInput');
+    const specSelect = document.getElementById('linkedSpecSelect');
+    const specMeta = document.getElementById('linkedSpecMeta');
+    const specDetail = document.getElementById('linkedSpecDetail');
+    const applyBtn = document.getElementById('applySpecToLabelBtn');
     const matTableBody = document.getElementById('matTableBody');
     const noticeBox = document.getElementById('noticeBox');
 
@@ -134,18 +147,83 @@
     }
 
     function showNotice(msg) {
+      if (!noticeBox) return;
       noticeBox.textContent = msg;
       noticeBox.style.display = 'block';
     }
 
-    function render() {
+    function extractThicknessCandidates(specText) {
+      const base = ['1.2', '1.5', '1.6', '2.0', '2.3', '3.0', '3.2', '4.0', '4.5', '6.0', '9.0', '12.0'];
+      const matches = String(specText ?? '').match(/\d+(?:\.\d+)?/g) || [];
+      return Array.from(new Set([...matches, ...base]));
+    }
+
+    function rebuildThicknessOptions(specText, preferredValue) {
+      if (!thicknessSelect) return;
+      const current = preferredValue ?? thicknessSelect.value;
+      const candidates = extractThicknessCandidates(specText);
+      if (current && !candidates.includes(current)) candidates.unshift(current);
+      thicknessSelect.innerHTML = [
+        '<option value="">-- 肉厚を選択 --</option>',
+        ...candidates.map(t => `<option value="${esc(t)}">t${esc(t)} mm</option>`)
+      ].join('');
+      if (current) thicknessSelect.value = current;
+    }
+
+    function renderLinkedSpecs() {
+      const specs = loadSteelSpecs(localStorage);
+      const cat = categoryInput?.value || 'SS';
+      const code = (codeInput?.value || '').trim();
+      const prevIdx = specSelect?.value ?? '';
+
+      if (specSelect) {
+        const options = ['<option value="">-- 寸法プリセットを選択 --</option>'];
+        specs.forEach((s, idx) => {
+          const thickness = cat === 'SUS' ? (s.susSpec || s.ssSpec) : (s.ssSpec || s.susSpec);
+          const text = `[${cat}] ${s.label || `${s.kind} ${s.size}`} | ${thickness || '仕様未設定'}`;
+          options.push(`<option value="${idx}">${esc(text)}</option>`);
+        });
+        specSelect.innerHTML = options.join('');
+        if (prevIdx !== '' && Number(prevIdx) < specs.length) specSelect.value = prevIdx;
+      }
+      if (specMeta) specMeta.textContent = `連動中: ${code || '未選択'}（区分: ${cat} / ${specs.length}件）`;
+
+      const idx = Number(specSelect?.value);
+      const item = specSelect?.value !== '' && Number.isInteger(idx) ? specs[idx] : null;
+      const activeSpec = item ? (cat === 'SUS' ? (item.susSpec || item.ssSpec) : (item.ssSpec || item.susSpec)) : '';
+      rebuildThicknessOptions(activeSpec);
+
+      if (specDetail) {
+        specDetail.innerHTML = item
+          ? `<strong>${esc(item.label || `${item.kind} ${item.size}`)}</strong> ／ SS: ${esc(item.ssSpec || '—')} ／ SUS: ${esc(item.susSpec || '—')}${item.usage ? `<br><span style="color:#52606d;">用途: ${esc(item.usage)}</span>` : ''}`
+          : '寸法プリセットを選ぶと、肉厚候補と用途が表示されます。';
+      }
+    }
+
+    function applySelectedSpecToNote() {
+      const specs = loadSteelSpecs(localStorage);
+      const cat = categoryInput?.value || 'SS';
+      const idx = Number(specSelect?.value);
+      const item = specSelect?.value !== '' && Number.isInteger(idx) ? specs[idx] : null;
+      if (!item) return;
+      const activeSpec = cat === 'SUS' ? (item.susSpec || item.ssSpec) : (item.ssSpec || item.susSpec);
+      const firstThick = (String(activeSpec).match(/\d+(?:\.\d+)?/) || [])[0] || '';
+      rebuildThicknessOptions(activeSpec, firstThick || thicknessSelect?.value);
+      if (noteInput) {
+        noteInput.value = [item.label || `${item.kind} ${item.size}`, item.usage].filter(Boolean).join(' / ');
+      }
+      renderLinkedSpecs();
+    }
+
+    function renderTable() {
       const sorted = [...materials].sort((a, b) => (a.rank - b.rank) || a.code.localeCompare(b.code, 'ja'));
       matTableBody.innerHTML = sorted.map(m => `
         <tr>
           <td><strong>${esc(m.code)}</strong></td>
-          <td>${esc(m.label)}</td>
+          <td>${esc(m.thickness ? `t${m.thickness} mm` : '—')}</td>
           <td>${esc(m.category)}</td>
           <td class="num">${esc(m.rank)}</td>
+          <td>${esc(m.note || m.label || '')}</td>
           <td>
             <button class="btn btn-outline" type="button" data-edit="${esc(m.code)}" style="padding:3px 8px;font-size:12px;">編集</button>
             ${materials.length > 1 ? `<button class="btn btn-danger" type="button" data-del="${esc(m.code)}" style="padding:3px 8px;font-size:12px;">削除</button>` : ''}
@@ -158,9 +236,10 @@
           const target = materials.find(x => x.code === btn.dataset.edit);
           if (!target) return;
           codeInput.value = target.code;
-          labelInput.value = target.label;
           categoryInput.value = target.category;
           rankInput.value = target.rank;
+          noteInput.value = target.note || target.label || '';
+          rebuildThicknessOptions('', target.thickness || '');
           codeInput.focus();
         });
       });
@@ -170,32 +249,36 @@
           const code = btn.dataset.del;
           materials = saveMaterials(materials.filter(x => x.code !== code), localStorage);
           showNotice(`材料名 ${code} を削除しました。`);
-          render();
+          renderTable();
         });
       });
     }
 
-    document.getElementById('matForm').addEventListener('submit', (e) => {
+    document.getElementById('matForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const code = codeInput.value.trim();
       if (!code) return;
+      const thickness = thicknessSelect?.value || '';
       const category = categoryInput.value;
       const rank = Number.isFinite(Number(rankInput.value)) ? Number(rankInput.value) : 5;
-      const label = labelInput.value.trim() || code;
-      materials = saveMaterials([...materials.filter(x => x.code !== code), { code, label, category, rank }], localStorage);
-      showNotice(`材料名 ${code} を保存しました。`);
+      const note = noteInput.value.trim();
+      materials = saveMaterials([
+        ...materials.filter(x => x.code !== code),
+        { code, thickness, note, label: note || code, category, rank }
+      ], localStorage);
+      showNotice(`材料名 ${code}（肉厚: ${thickness ? `t${thickness}mm` : '未選択'}）を保存しました。`);
       codeInput.value = '';
-      labelInput.value = '';
-      render();
+      noteInput.value = '';
+      renderTable();
     });
 
-    document.getElementById('resetBtn').addEventListener('click', () => {
+    document.getElementById('resetBtn')?.addEventListener('click', () => {
       materials = saveMaterials(DEFAULT_MATERIALS, localStorage);
       showNotice('初期材料名マスタに戻しました。');
-      render();
+      renderTable();
     });
 
-    document.getElementById('exportJsonBtn').addEventListener('click', () => {
+    document.getElementById('exportJsonBtn')?.addEventListener('click', () => {
       const blob = new Blob([JSON.stringify(materials, null, 2)], { type: 'application/json;charset=utf-8;' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -203,122 +286,20 @@
       a.click();
     });
 
+    specSelect?.addEventListener('change', applySelectedSpecToNote);
+    applyBtn?.addEventListener('click', applySelectedSpecToNote);
+    categoryInput?.addEventListener('change', renderLinkedSpecs);
+    codeInput?.addEventListener('input', renderLinkedSpecs);
     window.addEventListener('storage', (e) => {
       if (e.key === MATERIALS_KEY) {
         materials = loadMaterials(localStorage);
-        render();
+        renderTable();
       }
     });
 
-    const navDrawer = document.getElementById('navDrawer');
-    const navBackdrop = document.getElementById('navBackdrop');
-    const menuToggleBtn = document.getElementById('menuToggleBtn');
-    const menuCloseBtn = document.getElementById('menuCloseBtn');
-    function setMenuOpen(open) {
-      navDrawer?.classList.toggle('open', open);
-      navBackdrop?.classList.toggle('open', open);
-      menuToggleBtn?.setAttribute('aria-expanded', String(open));
-    }
-    menuToggleBtn?.addEventListener('click', () => setMenuOpen(true));
-    menuCloseBtn?.addEventListener('click', () => setMenuOpen(false));
-    navBackdrop?.addEventListener('click', () => setMenuOpen(false));
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenuOpen(false); });
-
-    render();
-  </script>
-  
-  <script type="module">
-    import { loadSteelSpecs } from './packages/shared/steelSpecs.mjs';
-
-    const categoryInput = document.getElementById('categoryInput');
-    const codeInput = document.getElementById('codeInput');
-    const labelInput =
-      document.getElementById('labelInput') ||
-      document.querySelector('#matForm input[name="label"]') ||
-      document.querySelector('#matForm input[placeholder*="表示名"], #matForm input[placeholder*="用途"]');
-    const specSelect = document.getElementById('linkedSpecSelect');
-    const specMeta = document.getElementById('linkedSpecMeta');
-    const specDetail = document.getElementById('linkedSpecDetail');
-    const applyBtn = document.getElementById('applySpecToLabelBtn');
-
-    function pickSpecParts(s, cat) {
-      const kind = String(s?.kind ?? '').trim();
-      const size = String(s?.size ?? s?.dimension ?? '').trim();
-      const baseLabel = String(s?.label ?? '').trim() || [kind, size].filter(Boolean).join(' ');
-      const ssSpec = String(s?.ssSpec ?? s?.ss ?? '').trim();
-      const susSpec = String(s?.susSpec ?? s?.sus ?? '').trim();
-      const usage = String(s?.usage ?? s?.note ?? '').trim();
-      const thickness = (cat === 'SUS' ? (susSpec || ssSpec) : (ssSpec || susSpec)) || '仕様未設定';
-      return { baseLabel, ssSpec, susSpec, usage, thickness };
-    }
-
-    function renderLinkedSpecs() {
-      if (!specSelect) return;
-      const specs = loadSteelSpecs(localStorage);
-      const cat = categoryInput?.value || 'SS';
-      const code = (codeInput?.value || '').trim();
-      const prevIdx = specSelect.value;
-
-      const options = ['<option value="">-- 寸法プリセットを選択 --</option>'];
-      specs.forEach((s, idx) => {
-        const p = pickSpecParts(s, cat);
-        if (!p.baseLabel && !p.thickness) return;
-        const text = `[${cat}] ${p.baseLabel} | 肉厚: ${p.thickness}${p.usage ? ` | ${p.usage}` : ''}`;
-        options.push(`<option value="${idx}">${text.replace(/</g, '&lt;')}</option>`);
-      });
-
-      specSelect.innerHTML = options.join('');
-      if (prevIdx !== '' && Number(prevIdx) < specs.length) {
-        specSelect.value = prevIdx;
-      }
-
-      if (specMeta) {
-        specMeta.textContent = `連動中: ${code || '未選択'}（区分: ${cat} / ${specs.length}件）`;
-      }
-      renderSelectedDetail(specs, cat);
-    }
-
-    function renderSelectedDetail(specsSource, catOverride) {
-      if (!specDetail || !specSelect) return;
-      const specs = specsSource || loadSteelSpecs(localStorage);
-      const cat = catOverride || categoryInput?.value || 'SS';
-      const idx = Number(specSelect.value);
-      if (specSelect.value === '' || !Number.isInteger(idx) || !specs[idx]) {
-        specDetail.textContent = '寸法プリセットを選ぶと、ここに代表肉厚・用途が表示されます。';
-        return;
-      }
-      const p = pickSpecParts(specs[idx], cat);
-      specDetail.innerHTML =
-        `<strong>${p.baseLabel}</strong>` +
-        ` ／ SS: ${p.ssSpec || '—'} ／ SUS: ${p.susSpec || '—'}` +
-        (p.usage ? `<br><span style="color:#52606d;">用途: ${p.usage}</span>` : '');
-    }
-
-    function applySelectedSpecToLabel() {
-      if (!specSelect || specSelect.value === '' || !labelInput) return;
-      const specs = loadSteelSpecs(localStorage);
-      const cat = categoryInput?.value || 'SS';
-      const idx = Number(specSelect.value);
-      const item = specs[idx];
-      if (!item) return;
-      const p = pickSpecParts(item, cat);
-      const code = (codeInput?.value || '').trim();
-      const summary = `${p.baseLabel} (${p.thickness})${p.usage ? ` - ${p.usage}` : ''}`;
-      labelInput.value = code ? `${code} ${summary}` : summary;
-      labelInput.dispatchEvent(new Event('input', { bubbles: true }));
-      labelInput.dispatchEvent(new Event('change', { bubbles: true }));
-      renderSelectedDetail(specs, cat);
-    }
-
-    specSelect?.addEventListener('change', () => {
-      renderSelectedDetail();
-      applySelectedSpecToLabel();
-    });
-    applyBtn?.addEventListener('click', applySelectedSpecToLabel);
-    categoryInput?.addEventListener('change', renderLinkedSpecs);
-    codeInput?.addEventListener('input', renderLinkedSpecs);
-
+    rebuildThicknessOptions('', '3.2');
     renderLinkedSpecs();
+    renderTable();
   </script>
 </body>
 </html>
