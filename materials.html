@@ -37,10 +37,23 @@
     @media (max-width: 780px) { .form-grid { grid-template-columns: 1fr 1fr; } }
   </style>
 <style id="materialsLayoutFix">
-  #matTableBody td:nth-child(2),
-  #matTableBody td:nth-child(6) { white-space: nowrap; }
+  #matTableBody td:nth-child(4), #matTableBody td:nth-child(8) { white-space: nowrap; }
   .row-actions { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
   .nav-drawer.is-open, .drawer.is-open, [data-drawer].is-open { display: block; transform: translateX(0); }
+</style>
+<style id="matTableDndStyle">
+  .drag-handle {
+    cursor: grab;
+    user-select: none;
+    color: #52606d;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+  }
+  .drag-handle:active { cursor: grabbing; }
+  #matTableBody tr.is-dragging { opacity: 0.45; background: #eef4fa; }
+  #matTableBody tr.drag-over-top td { border-top: 2px solid #1f6feb; }
+  #matTableBody tr.drag-over-bottom td { border-bottom: 2px solid #1f6feb; }
 </style>
 </head>
 <body>
@@ -74,8 +87,9 @@
   <main>
     <section class="panel">
       <h2 style="margin:0 0 10px;font-size:1.05rem;">材料名の登録・更新</h2>
-            <form class="form-grid" id="matForm" style="grid-template-columns:150px 150px 115px 95px 1fr auto;">
+                  <form class="form-grid" id="matForm" style="grid-template-columns:150px 160px 135px 105px 90px 1fr auto;">
         <label>材料名* <input id="codeInput" required placeholder="SS400 / SUS304" /></label>
+        <label>呼び寸法 <input id="sizeInput" placeholder="50×50 / 200×100" /></label>
         <label>肉厚
           <select id="thicknessSelect">
             <option value="">-- 選択 --</option>
@@ -108,7 +122,7 @@
         </div>
       </div>
       <table>
-        <thead><tr><th>材料名</th><th>肉厚</th><th>区分</th><th class="num">ランク</th><th>備考欄</th><th>操作</th></tr></thead>
+        <thead><tr><th style="width:42px;">順</th><th>材料名</th><th>呼び寸法</th><th>肉厚</th><th>区分</th><th class="num">ランク</th><th>備考欄</th><th>操作</th></tr></thead>
         <tbody id="matTableBody"></tbody>
       </table>
     </section>
@@ -147,6 +161,32 @@
       </div>
       <div id="shapeThicknessDisplay" style="margin-top:8px;padding:8px 12px;border:1px solid #d9e0e6;border-radius:6px;background:#f8fafc;font-size:0.86rem;color:#334e68;">
         選択中肉厚: —
+      </div>
+    </section>
+      <section class="panel" id="csvImportPreviewPanel" style="display:none;margin-top:12px;">
+      <div class="toolbar">
+        <h2 style="margin:0;font-size:1rem;">CSVインポート挿入セル確認</h2>
+        <span id="csvPreviewSummary" style="font-size:0.85rem;color:#52606d;"></span>
+      </div>
+      <div id="csvMappingBadges" style="margin:8px 0;font-size:0.84rem;color:#334e68;"></div>
+      <div style="overflow:auto;max-height:260px;border:1px solid #d9e0e6;border-radius:6px;">
+        <table style="width:100%;border-collapse:collapse;font-size:0.84rem;">
+          <thead>
+            <tr>
+              <th>元行</th>
+              <th>挿入先: 材料名</th>
+              <th>挿入先: 呼び寸法</th>
+              <th>挿入先: 素材</th>
+              <th>挿入先: 肉厚</th>
+              <th>挿入先: 備考</th>
+            </tr>
+          </thead>
+          <tbody id="csvPreviewTbody"></tbody>
+        </table>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <button class="btn" type="button" id="confirmCsvImportBtn">この内容で取り込む</button>
+        <button class="btn btn-outline" type="button" id="cancelCsvImportBtn">キャンセル</button>
       </div>
     </section>
   </main>
@@ -365,7 +405,15 @@
     }
 
     async function decodeCsvFile(file) {
-      const buf = await file.arrayBuffer();
+          if (/\.(xlsx|xls|xlsm)$/i.test(file.name)) {
+      if (summaryEl) summaryEl.textContent = `${file.name}：Excel形式（.xlsx/.xls）は未対応です。CSVで保存して再指定してください。`;
+      if (tbody) tbody.innerHTML = '';
+      if (confirmBtn) confirmBtn.disabled = true;
+      if (panel) panel.style.display = 'block';
+      input.value = '';
+      return;
+    }
+    const buf = await file.arrayBuffer();
       const utf8Text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
       if (!utf8Text.includes('\uFFFD')) return utf8Text;
       try { return new TextDecoder('shift-jis').decode(buf); }
@@ -619,6 +667,458 @@
   });
 
   syncSlashCandidates();
+</script>
+<script type="module" id="splitMaterialAndSizeModule">
+  import { MATERIALS_KEY, loadMaterials, saveMaterials, normalizeMaterialItem } from './packages/shared/materials.mjs';
+
+  const codeInput = document.getElementById('codeInput');
+  const sizeInput = document.getElementById('sizeInput');
+  const thickSelect = document.getElementById('thicknessSelect');
+  const categoryInput = document.getElementById('categoryInput');
+  const rankInput = document.getElementById('rankInput');
+  const noteInput = document.getElementById('noteInput');
+  const form = document.getElementById('matForm');
+  const tbody = document.getElementById('matTableBody');
+  const noticeBox = document.getElementById('noticeBox');
+
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, (m) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+  }
+
+  function renderSplitTable() {
+    if (!tbody) return;
+    const list = loadMaterials(localStorage)
+      .slice()
+      .sort((a, b) => (a.rank - b.rank) || a.materialName.localeCompare(b.materialName, 'ja') || a.size.localeCompare(b.size, 'ja'));
+
+    tbody.innerHTML = list.map((m) => `
+      <tr>
+        <td><strong>${esc(m.materialName)}</strong></td>
+        <td>${esc(m.size || '—')}</td>
+        <td>${esc(m.thickness ? `t${m.thickness} mm` : '—')}</td>
+        <td>${esc(m.category)}</td>
+        <td class="num">${esc(m.rank)}</td>
+        <td>${esc(m.note || '')}</td>
+        <td>
+          <div class="row-actions">
+            <button class="btn btn-outline" type="button" data-split-edit="${esc(m.code)}" style="padding:3px 8px;font-size:12px;">編集</button>
+            ${list.length > 1 ? `<button class="btn btn-danger" type="button" data-split-del="${esc(m.code)}" style="padding:3px 8px;font-size:12px;">削除</button>` : ''}
+          </div>
+        </td>
+      </tr>
+    `).join('');
+
+    tbody.querySelectorAll('[data-split-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = loadMaterials(localStorage).find((x) => x.code === btn.dataset.splitEdit);
+        if (!target) return;
+        if (codeInput) codeInput.value = target.materialName;
+        if (sizeInput) sizeInput.value = target.size || '';
+        if (categoryInput) categoryInput.value = target.category || 'SS';
+        if (rankInput) rankInput.value = target.rank ?? 5;
+        if (noteInput) noteInput.value = target.note || '';
+        if (thickSelect && target.thickness) {
+          if (!Array.from(thickSelect.options).some((o) => o.value === target.thickness)) {
+            const opt = document.createElement('option');
+            opt.value = target.thickness;
+            opt.textContent = `t${target.thickness} mm`;
+            thickSelect.appendChild(opt);
+          }
+          thickSelect.value = target.thickness;
+        }
+        codeInput?.focus();
+      });
+    });
+
+    tbody.querySelectorAll('[data-split-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.splitDel;
+        const next = loadMaterials(localStorage).filter((x) => x.code !== key);
+        saveMaterials(next, localStorage);
+        renderSplitTable();
+        if (noticeBox) {
+          noticeBox.textContent = `削除しました: ${key}`;
+          noticeBox.style.display = 'block';
+        }
+      });
+    });
+  }
+
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const materialName = (codeInput?.value || '').trim();
+    if (!materialName) return;
+    const item = normalizeMaterialItem({
+      materialName,
+      size: (sizeInput?.value || '').trim(),
+      thickness: thickSelect?.value || '',
+      category: categoryInput?.value || 'SS',
+      rank: Number.isFinite(Number(rankInput?.value)) ? Number(rankInput.value) : 5,
+      note: (noteInput?.value || '').trim()
+    });
+    if (!item) return;
+
+    const current = loadMaterials(localStorage).filter((x) => x.code !== item.code);
+    saveMaterials([...current, item], localStorage);
+    renderSplitTable();
+    if (noticeBox) {
+      noticeBox.textContent = `保存しました: ${item.materialName} ${item.size || ''}（${item.category}${item.thickness ? ` t${item.thickness}mm` : ''}）`;
+      noticeBox.style.display = 'block';
+    }
+    if (codeInput) codeInput.value = '';
+    if (sizeInput) sizeInput.value = '';
+    if (noteInput) noteInput.value = '';
+  }, true);
+
+  document.getElementById('applyShapeSpecBtn')?.addEventListener('click', () => {
+    setTimeout(() => {
+      if (sizeInput && !sizeInput.value && codeInput?.value) {
+        const split = normalizeMaterialItem({ materialName: codeInput.value, category: categoryInput?.value || 'SS' });
+        if (split && split.size) {
+          codeInput.value = split.materialName;
+          sizeInput.value = split.size;
+        }
+      }
+    }, 0);
+  });
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === MATERIALS_KEY) renderSplitTable();
+  });
+
+  renderSplitTable();
+</script>
+<script type="module" id="csvInsertPreviewModule">
+  import { loadMaterials, saveMaterials, normalizeMaterialItem } from './packages/shared/materials.mjs';
+
+  const input =
+    document.getElementById('importCsvInput') ||
+    document.getElementById('csvFileInput') ||
+    document.querySelector('input[type="file"]');
+  const panel = document.getElementById('csvImportPreviewPanel');
+  const summaryEl = document.getElementById('csvPreviewSummary');
+  const badgesEl = document.getElementById('csvMappingBadges');
+  const tbody = document.getElementById('csvPreviewTbody');
+  const confirmBtn = document.getElementById('confirmCsvImportBtn');
+  const cancelBtn = document.getElementById('cancelCsvImportBtn');
+  const noticeBox = document.getElementById('noticeBox');
+
+  let pendingItems = [];
+  let pendingFileName = '';
+
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, (m) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+  }
+
+  function parseCsv(text) {
+    const rows = [];
+    let row = [], cur = '', inQuotes = false;
+    const src = String(text || '').replace(/^\uFEFF/, '');
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i], next = src[i + 1];
+      if (inQuotes) {
+        if (ch === '"' && next === '"') { cur += '"'; i++; }
+        else if (ch === '"') inQuotes = false;
+        else cur += ch;
+      } else if (ch === '"') inQuotes = true;
+      else if (ch === ',') { row.push(cur.trim()); cur = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && next === '\n') i++;
+        row.push(cur.trim());
+        if (row.some((c) => c !== '')) rows.push(row);
+        row = []; cur = '';
+      } else cur += ch;
+    }
+    if (cur !== '' || row.length) {
+      row.push(cur.trim());
+      if (row.some((c) => c !== '')) rows.push(row);
+    }
+    return rows;
+  }
+
+  function splitSlash(raw) {
+    const list = String(raw ?? '')
+      .split(/[\/,、・\s]+/)
+      .map((s) => s.replace(/^(?:熱間|冷間|t)/i, '').replace(/mm$/i, '').replace(/^[^:：]*[:：]/, '').trim())
+      .filter((s) => /^\d+(?:\.\d+)?$/.test(s))
+      .map((s) => String(Number(s)));
+    return Array.from(new Set(list));
+  }
+
+  function buildPreview(rows) {
+    if (!rows.length) return { mapping: {}, items: [] };
+    const header = rows[0].map((h) => String(h || '').trim().toLowerCase());
+    const hasHeader = header.some((h) =>
+      ['材料名', '鋼材種類', '呼び寸法', '素材', '区分', '肉厚', '代表肉厚', 'ss400', 'sus304', 'code', 'category'].some((k) => h.includes(k))
+    );
+    const dataRows = hasHeader ? rows.slice(1) : rows;
+
+    const idxName = header.findIndex((h) => h === '材料名' || h.includes('code') || h.includes('鋼材種類') || h === 'kind');
+    const idxSize = header.findIndex((h) => h.includes('呼び寸法') || h.includes('寸法') || h === 'size');
+    const idxMat = header.findIndex((h) => h === '素材' || h.includes('区分') || h.includes('category'));
+    const idxThick = header.findIndex((h) => h === '代表肉厚' || h === '肉厚' || h === 'thickness');
+    const idxSs = header.findIndex((h) => h.includes('ss400') || h.includes('鉄'));
+    const idxSus = header.findIndex((h) => h.includes('sus304') || h.includes('ステンレス'));
+    const idxNote = header.findIndex((h) => h.includes('備考') || h.includes('用途') || h.includes('note'));
+    const idxRank = header.findIndex((h) => h.includes('ランク') || h.includes('rank'));
+
+    const items = [];
+    dataRows.forEach((cols, rIdx) => {
+      const sourceRow = hasHeader ? rIdx + 2 : rIdx + 1;
+      const materialName = (idxName >= 0 ? cols[idxName] : cols[0] || '').trim();
+      const size = (idxSize >= 0 ? cols[idxSize] : cols[1] || '').trim();
+      const note = (idxNote >= 0 ? cols[idxNote] : '').trim();
+      const rank = idxRank >= 0 && Number.isFinite(Number(cols[idxRank])) ? Number(cols[idxRank]) : 10 + rIdx * 0.1;
+      if (!materialName && !size) return;
+
+      const ssList = splitSlash(idxSs >= 0 ? cols[idxSs] : '');
+      const susList = splitSlash(idxSus >= 0 ? cols[idxSus] : '');
+      const hasHorizontal = ssList.length > 0 || susList.length > 0;
+
+      if (idxMat >= 0 || !hasHorizontal) {
+        const rawCat = idxMat >= 0 ? (cols[idxMat] || '') : '';
+        const thicks = splitSlash(idxThick >= 0 ? cols[idxThick] : (cols[2] || ''));
+        (thicks.length ? thicks : ['']).forEach((t) => {
+          const norm = normalizeMaterialItem(
+            { materialName, size, category: rawCat || 'SS', thickness: t, note, rank },
+            rIdx
+          );
+          if (norm) items.push({ sourceRow, norm });
+        });
+        if (!hasHorizontal) return;
+      }
+
+      ssList.forEach((t) => {
+        const norm = normalizeMaterialItem({ materialName, size, category: 'SS', thickness: t, note, rank }, rIdx);
+        if (norm) items.push({ sourceRow, norm });
+      });
+      susList.forEach((t) => {
+        const norm = normalizeMaterialItem({ materialName, size, category: 'SUS', thickness: t, note, rank }, rIdx);
+        if (norm) items.push({ sourceRow, norm });
+      });
+    });
+
+    const fmtCol = (i, fallback) => (i >= 0 ? `${rows[0][i]} (列${i + 1})` : fallback);
+    return {
+      mapping: {
+        name: fmtCol(idxName, '未検出→列1'),
+        size: fmtCol(idxSize, '未検出→列2'),
+        mat: fmtCol(idxMat, '横持ちSS/SUS展開'),
+        thick: fmtCol(idxThick, 'SS/SUS列から抽出'),
+        note: fmtCol(idxNote, 'なし')
+      },
+      items
+    };
+  }
+
+  // 既存changeリスナより先に割り込み、プレビュー確認後に保存する
+  input?.addEventListener('change', async (e) => {
+    const file = input.files?.[0];
+    if (!file) return;
+    e.stopImmediatePropagation();
+
+        if (/\.(xlsx|xls|xlsm)$/i.test(file.name)) {
+      if (summaryEl) summaryEl.textContent = `${file.name}：Excel形式（.xlsx/.xls）は未対応です。CSVで保存して再指定してください。`;
+      if (tbody) tbody.innerHTML = '';
+      if (confirmBtn) confirmBtn.disabled = true;
+      if (panel) panel.style.display = 'block';
+      input.value = '';
+      return;
+    }
+    const buf = await file.arrayBuffer();
+    let text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+    if (text.includes('\uFFFD')) {
+      try { text = new TextDecoder('shift-jis').decode(buf); } catch {}
+    }
+
+    const { mapping, items } = buildPreview(parseCsv(text));
+    pendingFileName = file.name;
+    pendingItems = items.map((x) => x.norm);
+
+    if (badgesEl) {
+      badgesEl.innerHTML =
+        `材料名: <strong>${esc(mapping.name)}</strong> ／ ` +
+        `呼び寸法: <strong>${esc(mapping.size)}</strong> ／ ` +
+        `素材: <strong>${esc(mapping.mat)}</strong> ／ ` +
+        `肉厚: <strong>${esc(mapping.thick)}</strong> ／ ` +
+        `備考: <strong>${esc(mapping.note)}</strong>`;
+    }
+    if (summaryEl) {
+      summaryEl.textContent = `${file.name}：展開予定 ${items.length} 件（先頭50件を表示）`;
+    }
+    if (tbody) {
+      tbody.innerHTML = items.slice(0, 50).map(({ sourceRow, norm }) => `
+        <tr>
+          <td>${sourceRow}行目</td>
+          <td>${esc(norm.materialName)}</td>
+          <td>${esc(norm.size || '—')}</td>
+          <td>${esc(norm.category)}</td>
+          <td style="white-space:nowrap;">${esc(norm.thickness ? `t${norm.thickness} mm` : '—')}</td>
+          <td>${esc(norm.note || '')}</td>
+        </tr>
+      `).join('');
+    }
+    if (panel) panel.style.display = 'block';
+    input.value = '';
+  }, true);
+
+  confirmBtn?.addEventListener('click', () => {
+    if (!pendingItems.length) return;
+    const map = new Map(loadMaterials(localStorage).map((m) => [m.code, m]));
+    pendingItems.forEach((m) => map.set(m.code, m));
+    const saved = saveMaterials(Array.from(map.values()), localStorage);
+    if (panel) panel.style.display = 'none';
+    if (noticeBox) {
+      noticeBox.textContent = `${pendingFileName} から ${pendingItems.length} 件を取り込みました（合計 ${saved.length} 件）。`;
+      noticeBox.style.display = 'block';
+    }
+    window.dispatchEvent(new StorageEvent('storage', { key: 'steelcalc.materials.v1' }));
+    pendingItems = [];
+  });
+
+  cancelBtn?.addEventListener('click', () => {
+    pendingItems = [];
+    if (panel) panel.style.display = 'none';
+  });
+</script>
+<script id="csvFileTriggerFix">
+(() => {
+  const fileInput =
+    document.getElementById('importCsvInput') ||
+    document.getElementById('csvFileInput') ||
+    document.querySelector('input[type="file"][accept*="csv" i], input[type="file"]');
+  if (!fileInput) return;
+
+  const btn = Array.from(document.querySelectorAll('button, label')).find(
+    (el) => /CSV取込/i.test(el.textContent || '')
+  );
+  if (btn && btn.tagName === 'BUTTON') {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      fileInput.click();
+    });
+  }
+})();
+</script>
+<script type="module" id="matTableDndModule">
+  import { MATERIALS_KEY, loadMaterials, saveMaterials } from './packages/shared/materials.mjs';
+
+  const tbody = document.getElementById('matTableBody');
+  const noticeBox = document.getElementById('noticeBox');
+  let draggedCode = null;
+  let allowDrag = false;
+
+  function clearIndicators() {
+    tbody?.querySelectorAll('tr').forEach((tr) => {
+      tr.classList.remove('is-dragging', 'drag-over-top', 'drag-over-bottom');
+    });
+  }
+
+  function enhanceRows() {
+    if (!tbody) return;
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+    if (!rows.length) return;
+
+    const list = loadMaterials(localStorage)
+      .slice()
+      .sort((a, b) => (a.rank - b.rank) || a.materialName.localeCompare(b.materialName, 'ja') || a.size.localeCompare(b.size, 'ja'));
+
+    rows.forEach((tr, i) => {
+      const item = list[i];
+      if (!item) return;
+
+      tr.dataset.code = item.code;
+      tr.draggable = true;
+
+      if (!tr.querySelector('.drag-handle-cell')) {
+        const td = document.createElement('td');
+        td.className = 'drag-handle-cell';
+        td.innerHTML = '<span class="drag-handle" title="ドラッグして並び替え">≡</span>';
+        tr.insertBefore(td, tr.firstChild);
+      }
+
+      const handle = tr.querySelector('.drag-handle');
+      handle?.addEventListener('pointerdown', () => { allowDrag = true; });
+      window.addEventListener('pointerup', () => { allowDrag = false; }, { once: true });
+
+      tr.addEventListener('dragstart', (e) => {
+        if (!allowDrag && e.target !== handle && !e.target?.closest('.drag-handle')) {
+          e.preventDefault();
+          return;
+        }
+        draggedCode = item.code;
+        tr.classList.add('is-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', item.code);
+        }
+      });
+
+      tr.addEventListener('dragover', (e) => {
+        if (!draggedCode || draggedCode === item.code) return;
+        e.preventDefault();
+        const rect = tr.getBoundingClientRect();
+        const after = (e.clientY - rect.top) > rect.height / 2;
+        clearIndicators();
+        tbody.querySelector(`tr[data-code="${CSS.escape(draggedCode)}"]`)?.classList.add('is-dragging');
+        tr.classList.add(after ? 'drag-over-bottom' : 'drag-over-top');
+      });
+
+      tr.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const sourceCode = draggedCode || e.dataTransfer?.getData('text/plain');
+        const targetCode = item.code;
+        clearIndicators();
+        draggedCode = null;
+        allowDrag = false;
+        if (!sourceCode || sourceCode === targetCode) return;
+
+        const rect = tr.getBoundingClientRect();
+        const after = (e.clientY - rect.top) > rect.height / 2;
+
+        const current = loadMaterials(localStorage)
+          .slice()
+          .sort((a, b) => (a.rank - b.rank) || a.materialName.localeCompare(b.materialName, 'ja') || a.size.localeCompare(b.size, 'ja'));
+
+        const fromIdx = current.findIndex((x) => x.code === sourceCode);
+        if (fromIdx < 0) return;
+        const [moved] = current.splice(fromIdx, 1);
+
+        let toIdx = current.findIndex((x) => x.code === targetCode);
+        if (toIdx < 0) return;
+        if (after) toIdx += 1;
+
+        current.splice(toIdx, 0, moved);
+        const reindexed = current.map((m, idx) => ({ ...m, rank: idx + 1 }));
+        saveMaterials(reindexed, localStorage);
+
+        window.dispatchEvent(new StorageEvent('storage', { key: MATERIALS_KEY }));
+        setTimeout(enhanceRows, 0);
+
+        if (noticeBox) {
+          noticeBox.textContent = `並び順を更新しました: ${moved.materialName} ${moved.size || ''}（${toIdx + 1}番目）`;
+          noticeBox.style.display = 'block';
+        }
+      });
+
+      tr.addEventListener('dragend', () => {
+        clearIndicators();
+        draggedCode = null;
+        allowDrag = false;
+      });
+    });
+  }
+
+  if (tbody) {
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      enhanceRows();
+      observer.observe(tbody, { childList: true });
+    });
+    enhanceRows();
+    observer.observe(tbody, { childList: true });
+  }
 </script>
 </body>
 </html>
