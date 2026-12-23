@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="ja">
 <head>
   <meta charset="utf-8" />
@@ -399,6 +399,73 @@
 
     renderDraftLines();
     renderRecent();
+  </script>
+  <script type="module">
+    import { MATERIALS_KEY, DEFAULT_MATERIALS, loadMaterials, saveMaterials } from './packages/shared/materials.mjs';
+
+    const lineMaterialEl = document.getElementById('lineMaterial');
+    const matCodeInput = document.getElementById('matCodeInput');
+    const matLabelInput = document.getElementById('matLabelInput');
+    const matCategoryInput = document.getElementById('matCategoryInput');
+    const matRankInput = document.getElementById('matRankInput');
+    const matChipsEl = document.getElementById('matChips');
+
+    let materials = loadMaterials(localStorage);
+
+    function renderMaterialUI() {
+      const prev = lineMaterialEl?.value;
+      if (lineMaterialEl) {
+        lineMaterialEl.innerHTML = materials.map(m =>
+          `<option value="${m.code.replace(/"/g, '&quot;')}">${m.code} — ${m.label.replace(/</g, '&lt;')}</option>`
+        ).join('');
+        if (prev && materials.some(m => m.code === prev)) {
+          lineMaterialEl.value = prev;
+        }
+      }
+      if (matChipsEl) {
+        matChipsEl.innerHTML = materials.map(m => `
+          <span style="display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid #cbd5e1;border-radius:999px;padding:4px 10px;font-size:12px;">
+            <strong>${m.code}</strong><span>(${m.category})</span>
+            ${materials.length > 1 ? `<button type="button" data-del-mat="${m.code.replace(/"/g, '&quot;')}" style="border:none;background:none;color:#b91c1c;cursor:pointer;padding:0 2px;">✕</button>` : ''}
+          </span>
+        `).join('');
+        matChipsEl.querySelectorAll('[data-del-mat]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const code = btn.getAttribute('data-del-mat');
+            materials = saveMaterials(materials.filter(x => x.code !== code), localStorage);
+            renderMaterialUI();
+          });
+        });
+      }
+      window.__steelcalcMaterials = materials;
+    }
+
+    document.getElementById('addMatBtn')?.addEventListener('click', () => {
+      const code = (matCodeInput?.value || '').trim();
+      if (!code) return;
+      const category = matCategoryInput?.value || 'SS';
+      const rank = Number(matRankInput?.value) || (category === 'SS' ? 1 : category === 'SUS' ? 3 : 9);
+      const label = (matLabelInput?.value || '').trim() || code;
+      const next = [...materials.filter(m => m.code !== code), { code, label, category, rank }];
+      materials = saveMaterials(next, localStorage);
+      if (matCodeInput) matCodeInput.value = '';
+      if (matLabelInput) matLabelInput.value = '';
+      renderMaterialUI();
+    });
+
+    document.getElementById('resetMatBtn')?.addEventListener('click', () => {
+      materials = saveMaterials(DEFAULT_MATERIALS, localStorage);
+      renderMaterialUI();
+    });
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === MATERIALS_KEY) {
+        materials = loadMaterials(localStorage);
+        renderMaterialUI();
+      }
+    });
+
+    renderMaterialUI();
   </script>
 </body>
 </html>
