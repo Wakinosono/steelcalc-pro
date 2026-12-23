@@ -107,7 +107,8 @@
             <option value="不明">不明</option>
           </select>
         </label>
-        <label>材種・寸法 <input id="lineSpec" placeholder="H 200x100x5.5x8" /></label>
+        <label>材種・寸法 <input id="lineSpec" placeholder="H 200x100x5.5x8" />
+          <select id="lineSpecSelect" style="margin-top:6px;"><option value="">-- 製缶寸法プリセットから選択 --</option></select></label>
         <label>切断長(mm) <input id="lineLength" type="number" min="1" value="1200" /></label>
         <label>数量 <input id="lineQty" type="number" min="1" value="2" /></label>
         <label>角度 <input id="lineAngle" value="90°/90°" /></label>
@@ -468,6 +469,99 @@
     });
 
     renderMaterialUI();
+  </script>
+  <script type="module">
+    import { loadSteelSpecs } from './packages/shared/steelSpecs.mjs';
+
+    const steelSpecs = loadSteelSpecs(localStorage);
+    const specSelect = document.getElementById('lineSpecSelect');
+    const specInput = document.getElementById('lineSpec');
+    const matSelect = document.getElementById('lineMaterial');
+
+    function refreshSpecDropdown() {
+      if (!specSelect) return;
+      const cat = matSelect?.value || 'SS';
+      specSelect.innerHTML = [
+        '<option value="">-- 製缶寸法プリセットから選択 --</option>',
+        ...steelSpecs.map((s) => {
+          const thickness = cat === 'SUS' ? s.susSpec : s.ssSpec;
+          const value = `${s.label} (${thickness})`;
+          const safeVal = value.replace(/"/g, '&quot;');
+          const safeText = `${s.label} / ${thickness}`.replace(/</g, '&lt;');
+          return `<option value="${safeVal}">${safeText}</option>`;
+        })
+      ].join('');
+    }
+
+    specSelect?.addEventListener('change', () => {
+      if (specSelect.value && specInput) {
+        specInput.value = specSelect.value;
+      }
+    });
+    matSelect?.addEventListener('change', refreshSpecDropdown);
+    refreshSpecDropdown();
+  </script>
+  <script type="module">
+    const LAST_MATERIAL_KEY = 'steelcalc.lastMaterial.v1';
+    const lineMaterialEl = document.getElementById('lineMaterial');
+    const addLineBtn = document.getElementById('addLineBtn');
+
+    function readLastMaterial() {
+      try {
+        return (localStorage.getItem(LAST_MATERIAL_KEY) || '').trim();
+      } catch {
+        return '';
+      }
+    }
+
+    function writeLastMaterial(code) {
+      if (!code) return;
+      try {
+        localStorage.setItem(LAST_MATERIAL_KEY, code);
+      } catch {}
+    }
+
+    function applySavedMaterialIfAvailable() {
+      if (!lineMaterialEl) return;
+      const saved = readLastMaterial();
+      if (!saved) return;
+      const hasOption = Array.from(lineMaterialEl.options).some(opt => opt.value === saved);
+      if (hasOption) {
+        lineMaterialEl.value = saved;
+        lineMaterialEl.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+
+    // マスタ再描画で options が差し替わった際も前回選択値を維持
+    if (lineMaterialEl && typeof MutationObserver !== 'undefined') {
+      const observer = new MutationObserver(() => {
+        const saved = readLastMaterial();
+        if (!saved) return;
+        const hasOption = Array.from(lineMaterialEl.options).some(opt => opt.value === saved);
+        if (hasOption && lineMaterialEl.value !== saved) {
+          lineMaterialEl.value = saved;
+        }
+      });
+      observer.observe(lineMaterialEl, { childList: true });
+    }
+
+    lineMaterialEl?.addEventListener('change', () => {
+      writeLastMaterial(lineMaterialEl.value);
+    });
+
+    // 既存リスナーより後に走り、追加直後の鋼種を保存して維持
+    addLineBtn?.addEventListener('click', () => {
+      const current = lineMaterialEl?.value;
+      if (!current) return;
+      writeLastMaterial(current);
+      queueMicrotask(() => {
+        if (lineMaterialEl && Array.from(lineMaterialEl.options).some(o => o.value === current)) {
+          lineMaterialEl.value = current;
+        }
+      });
+    });
+
+    applySavedMaterialIfAvailable();
   </script>
 </body>
 </html>
