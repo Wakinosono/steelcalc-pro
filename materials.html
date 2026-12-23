@@ -1,9 +1,9 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="ja">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SteelCalc Pro | 鋼種マスタ管理</title>
+  <title>SteelCalc Pro | 材料名マスタ管理</title>
   <style>
     :root { --bg:#f4f6f8; --card:#fff; --line:#d9e0e6; --text:#1f2933; --muted:#52606d; --accent:#0f4c81; --danger:#b91c1c; --ok:#065f46; --ok-bg:#d1fae5; }
     * { box-sizing: border-box; }
@@ -47,7 +47,7 @@
     <a href="./index.html">案件一覧</a>
     <a href="./new-case.html">+ 新規案件登録</a>
     <a href="./customers.html">顧客管理</a>
-    <a href="./materials.html">鋼種マスタ</a>
+    <a href="./materials.html">材料名マスタ</a>
     <a href="./cut-list-print-preview.html">切断表プレビュー</a>
     <a href="./quote-invoice-print-preview.html">見積書・請求書</a>
   </nav>
@@ -55,7 +55,7 @@
   <header>
     <div style="display:flex;align-items:center;gap:10px;">
       <button class="menu-toggle-btn" type="button" id="menuToggleBtn" aria-expanded="false" aria-controls="navDrawer">☰ メニュー</button>
-      <h1 style="margin:0;">SteelCalc Pro — よく使う鋼種マスタ</h1>
+      <h1 style="margin:0;">SteelCalc Pro — 材料名マスタ（よく使う鋼種連携）</h1>
     </div>
     <nav>
       <a href="./index.html">案件一覧</a>
@@ -67,9 +67,9 @@
 
   <main>
     <section class="panel">
-      <h2 style="margin:0 0 10px;font-size:1.05rem;">鋼種の登録・更新</h2>
+      <h2 style="margin:0 0 10px;font-size:1.05rem;">材料名の登録・更新</h2>
       <form class="form-grid" id="matForm">
-        <label>鋼種コード* <input id="codeInput" required placeholder="SS400 / SKD11" /></label>
+        <label>材料名コード* <input id="codeInput" required placeholder="SS400 / SKD11" /></label>
         <label>表示名・用途 <input id="labelInput" placeholder="例: SKD11（冷間ダイス鋼）" /></label>
         <label>区分
           <select id="categoryInput">
@@ -86,7 +86,7 @@
 
     <section class="panel">
       <div class="toolbar">
-        <h2 style="margin:0;font-size:1.05rem;">登録済み鋼種一覧</h2>
+        <h2 style="margin:0;font-size:1.05rem;">登録済み材料名一覧</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-outline" type="button" id="exportJsonBtn">JSON書出</button>
           <button class="btn btn-outline" type="button" id="resetBtn">初期値に戻す</button>
@@ -98,6 +98,18 @@
         </thead>
         <tbody id="matTableBody"></tbody>
       </table>
+    </section>
+      <section class="panel" id="linkedSpecsPanel">
+      <div class="toolbar">
+        <h2 style="margin:0;font-size:1.05rem;">よく使う鋼種（寸法プリセット）との連携候補</h2>
+        <span id="linkedSpecMeta" style="font-size:0.85rem;color:#52606d;"></span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap;">
+        <select id="linkedSpecSelect" style="min-width:340px;flex:1;">
+          <option value="">-- 寸法プリセットを選択して表示名へ反映 --</option>
+        </select>
+        <button class="btn btn-outline" type="button" id="applySpecToLabelBtn">表示名に反映</button>
+      </div>
     </section>
   </main>
 
@@ -153,7 +165,7 @@
         btn.addEventListener('click', () => {
           const code = btn.dataset.del;
           materials = saveMaterials(materials.filter(x => x.code !== code), localStorage);
-          showNotice(`鋼種 ${code} を削除しました。`);
+          showNotice(`材料名 ${code} を削除しました。`);
           render();
         });
       });
@@ -167,7 +179,7 @@
       const rank = Number.isFinite(Number(rankInput.value)) ? Number(rankInput.value) : 5;
       const label = labelInput.value.trim() || code;
       materials = saveMaterials([...materials.filter(x => x.code !== code), { code, label, category, rank }], localStorage);
-      showNotice(`鋼種 ${code} を保存しました。`);
+      showNotice(`材料名 ${code} を保存しました。`);
       codeInput.value = '';
       labelInput.value = '';
       render();
@@ -175,7 +187,7 @@
 
     document.getElementById('resetBtn').addEventListener('click', () => {
       materials = saveMaterials(DEFAULT_MATERIALS, localStorage);
-      showNotice('初期鋼種マスタに戻しました。');
+      showNotice('初期材料名マスタに戻しました。');
       render();
     });
 
@@ -209,6 +221,47 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenuOpen(false); });
 
     render();
+  </script>
+  <script type="module">
+    import { loadSteelSpecs } from './packages/shared/steelSpecs.mjs';
+
+    const categoryInput = document.getElementById('categoryInput');
+    const codeInput = document.getElementById('codeInput');
+    const labelInput = document.getElementById('labelInput');
+    const specSelect = document.getElementById('linkedSpecSelect');
+    const specMeta = document.getElementById('linkedSpecMeta');
+    const applyBtn = document.getElementById('applySpecToLabelBtn');
+
+    function renderLinkedSpecs() {
+      if (!specSelect) return;
+      const specs = loadSteelSpecs(localStorage);
+      const cat = categoryInput?.value || 'SS';
+      const code = (codeInput?.value || '').trim();
+
+      specSelect.innerHTML = [
+        '<option value="">-- 寸法プリセットを選択して表示名へ反映 --</option>',
+        ...specs.map((s) => {
+          const thickness = cat === 'SUS' ? s.susSpec : s.ssSpec;
+          const text = `[${cat}] ${s.label} / ${thickness}`;
+          const val = `${s.label} (${thickness})`;
+          return `<option value="${val.replace(/"/g, '&quot;')}">${text.replace(/</g, '&lt;')}</option>`;
+        })
+      ].join('');
+
+      if (specMeta) {
+        specMeta.textContent = `連動中: ${code || '未選択'}（区分: ${cat} / ${specs.length}件）`;
+      }
+    }
+
+    applyBtn?.addEventListener('click', () => {
+      if (!specSelect?.value || !labelInput) return;
+      const code = (codeInput?.value || '').trim();
+      labelInput.value = code ? `${code} ${specSelect.value}` : specSelect.value;
+    });
+
+    categoryInput?.addEventListener('change', renderLinkedSpecs);
+    codeInput?.addEventListener('input', renderLinkedSpecs);
+    renderLinkedSpecs();
   </script>
 </body>
 </html>
