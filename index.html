@@ -1,0 +1,146 @@
+Set-Location C:\Users\user\Desktop\steelcale
+@'
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SteelCalc Pro | 案件一覧</title>
+  <style>
+    :root { --bg:#f4f6f8; --card:#fff; --line:#d9e0e6; --text:#1f2933; --muted:#52606d; --accent:#0f4c81; --warn:#b45309; --warn-bg:#fef3c7; --ok:#065f46; --ok-bg:#d1fae5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: var(--accent); color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    header a { color: #fff; text-decoration: none; font-size: 0.9rem; border: 1px solid rgba(255,255,255,.5); padding: 6px 12px; border-radius: 6px; }
+    main { max-width: 1080px; margin: 20px auto; padding: 0 16px; }
+    .toolbar { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+    .toolbar input, .toolbar select { padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 0.95rem; }
+    .toolbar input { flex: 1; min-width: 220px; }
+    table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); text-align: left; font-size: 0.93rem; }
+    th { background: #eef2f6; font-weight: 600; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+    .badge-warn { background: var(--warn-bg); color: var(--warn); }
+    .badge-ok { background: var(--ok-bg); color: var(--ok); }
+    .btn { display: inline-block; padding: 6px 11px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; text-decoration: none; font-size: 0.85rem; cursor: pointer; }
+    .btn-outline { background: #fff; color: var(--accent); }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .empty { text-align: center; color: var(--muted); padding: 28px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SteelCalc Pro — 案件一覧</h1>
+    <a href="./quote-invoice-print-preview.html">見積書・請求書画面へ</a>
+  </header>
+  <main>
+    <div class="toolbar">
+      <input id="searchInput" type="search" placeholder="案件番号・顧客名・件名で検索..." />
+      <select id="materialFilter">
+        <option value="all">鋼種: すべて</option>
+        <option value="mixed">異種混合・不明あり</option>
+        <option value="SS">SS単一</option>
+        <option value="SUS">SUS</option>
+      </select>
+      <select id="judgeFilter">
+        <option value="all">判定: すべて</option>
+        <option value="warn">要確認あり</option>
+        <option value="ok">正常</option>
+      </select>
+      <select id="sortModeSelect">
+        <option value="length_desc">切断表並び順: 長さ降順 (length_desc)</option>
+        <option value="material_rank">切断表並び順: 鋼種ランク (material_rank)</option>
+      </select>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>案件番号</th>
+          <th>顧客名 / 件名</th>
+          <th>鋼種区分</th>
+          <th>判定</th>
+          <th>明細数</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="caseBody"></tbody>
+    </table>
+  </main>
+
+  <script>
+    const CASES = [
+      {
+        id: 'Q-2026-052',
+        customer: '駿河鉄工株式会社',
+        title: '架台・ブラケット一式（異種混合・不明材あり）',
+        materialType: 'mixed',
+        materialLabel: 'SS / SUS / 不明 混在',
+        judge: 'warn',
+        judgeLabel: '異種混合・不明あり',
+        count: 52,
+        cutListUrl: './cut-list-print-preview-52.html'
+      },
+      {
+        id: 'Q-2026-053',
+        customer: '東海プラント工業',
+        title: '保守用フレーム製作（SS400 単一）',
+        materialType: 'SS',
+        materialLabel: 'SS 単一',
+        judge: 'ok',
+        judgeLabel: '正常',
+        count: 18,
+        cutListUrl: './cut-list-print-preview-52.html'
+      }
+    ];
+
+    const searchInput = document.getElementById('searchInput');
+    const materialFilter = document.getElementById('materialFilter');
+    const judgeFilter = document.getElementById('judgeFilter');
+    const sortModeSelect = document.getElementById('sortModeSelect');
+    const caseBody = document.getElementById('caseBody');
+
+    function render() {
+      const q = searchInput.value.trim().toLowerCase();
+      const mat = materialFilter.value;
+      const judge = judgeFilter.value;
+      const sortMode = sortModeSelect.value;
+
+      const filtered = CASES.filter(c => {
+        const hitQ = !q || (c.id + ' ' + c.customer + ' ' + c.title + ' ' + c.materialLabel).toLowerCase().includes(q);
+        const hitMat = mat === 'all' || c.materialType === mat;
+        const hitJudge = judge === 'all' || c.judge === judge;
+        return hitQ && hitMat && hitJudge;
+      });
+
+      if (filtered.length === 0) {
+        caseBody.innerHTML = '<tr><td colspan="6" class="empty">該当する案件がありません。</td></tr>';
+        return;
+      }
+
+      caseBody.innerHTML = filtered.map(c => {
+        const badgeCls = c.judge === 'warn' ? 'badge-warn' : 'badge-ok';
+        const url = `${c.cutListUrl}?caseId=${encodeURIComponent(c.id)}&sortMode=${encodeURIComponent(sortMode)}`;
+        return `
+          <tr>
+            <td><strong>${c.id}</strong></td>
+            <td>${c.customer}<br><span style="color:#52606d;font-size:0.85rem;">${c.title}</span></td>
+            <td>${c.materialLabel}</td>
+            <td><span class="badge ${badgeCls}">${c.judgeLabel}</span></td>
+            <td>${c.count} 件</td>
+            <td class="actions">
+              <a class="btn" href="${url}">切断表を開く</a>
+              <a class="btn btn-outline" href="./quote-invoice-print-preview.html?caseId=${encodeURIComponent(c.id)}">見積/請求</a>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    [searchInput, materialFilter, judgeFilter, sortModeSelect].forEach(el => el.addEventListener('input', render));
+    render();
+  </script>
+</body>
+</html>
+'@ | Set-Content -Encoding UTF8 .\index.html
