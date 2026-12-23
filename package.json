@@ -1,0 +1,6 @@
+{
+  "type": "module",
+  "scripts": {
+    "test:quote-system": "node --test --test-concurrency=1 packages/shared/quoteStore.test.mjs && node --test --test-concurrency=1 scripts/format-weekly-summary.test.mjs && node --test --test-concurrency=1 scripts/quoteInvoiceEngine.test.mjs && node --test --test-concurrency=1 scripts/quote-invoice-print-preview.test.mjs"
+  }
+}

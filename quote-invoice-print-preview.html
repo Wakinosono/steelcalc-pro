@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SteelCalc Pro - 見積書・請求書プレビュー</title>
+  <style>
+    body { font-family: sans-serif; margin: 24px; color: #111827; }
+    .toolbar { display: flex; gap: 8px; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+    th, td { border: 1px solid #d1d5db; padding: 8px; text-align: left; }
+    .num { text-align: right; }
+    @media print {
+      .no-print { display: none !important; }
+      body { margin: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar no-print">
+    <button id="modeToggle" type="button">請求書モードへ切替</button>
+    <button id="exportCsvBtn" type="button">CSV出力（BOM付UTF-8）</button>
+    <button id="printBtn" type="button" onclick="window.print()">A4縦印刷</button>
+  </div>
+  <h1 id="docTitle">見積書</h1>
+  <table>
+    <thead>
+      <tr><th>区分</th><th>品名</th><th class="num">数量</th><th class="num">工数(h)</th><th class="num">工数(min)</th><th class="num">小計</th></tr>
+    </thead>
+    <tbody id="itemsBody"></tbody>
+  </table>
+  <h2>加工区分別集計</h2>
+  <table>
+    <thead>
+      <tr><th>加工区分</th><th class="num">行数</th><th class="num">合計工数(h)</th><th class="num">合計工数(min)</th><th class="num">小計</th></tr>
+    </thead>
+    <tbody id="summaryBody"></tbody>
+  </table>
+  <script type="module">
+    import { summarizeByProcess, buildQuoteInvoiceCsv } from './packages/shared/quoteInvoiceEngine.mjs';
+    let mode = 'quote';
+    const sampleItems = [
+      { id: '1', name: 'SS400 フランジ', processKey: 'material_cut', qty: 4, unitPrice: 3500, hoursMinutes: 45 },
+      { id: '2', name: 'すみ肉溶接', processKey: 'welding', qty: 1, unitPrice: 12000, hoursMinutes: 90 }
+    ];
+    const itemsBody = document.getElementById('itemsBody');
+    const summaryBody = document.getElementById('summaryBody');
+    const docTitle = document.getElementById('docTitle');
+    const modeToggle = document.getElementById('modeToggle');
+
+    function render() {
+      docTitle.textContent = mode === 'invoice' ? '請求書' : '見積書';
+      modeToggle.textContent = mode === 'invoice' ? '見積書モードへ切替' : '請求書モードへ切替';
+      const summary = summarizeByProcess(sampleItems);
+      itemsBody.innerHTML = sampleItems.map((i) =>
+        `<tr><td>${i.processKey}</td><td>${i.name}</td><td class="num">${i.qty}</td><td class="num">${(i.hoursMinutes / 60).toFixed(2)}</td><td class="num">${i.hoursMinutes}</td><td class="num">${(i.qty * i.unitPrice).toLocaleString()}</td></tr>`
+      ).join('');
+      summaryBody.innerHTML = summary.rows.map((r) =>
+        `<tr><td>${r.processLabel}</td><td class="num">${r.count}</td><td class="num">${r.hours.toFixed(2)}</td><td class="num">${r.hoursMinutes}</td><td class="num">${r.subtotal.toLocaleString()}</td></tr>`
+      ).join('');
+    }
+
+    modeToggle.addEventListener('click', () => {
+      mode = mode === 'quote' ? 'invoice' : 'quote';
+      render();
+    });
+
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      const csv = buildQuoteInvoiceCsv({ mode, docNo: 'Q-2026-052', items: sampleItems });
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${mode}-export.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    render();
+  </script>
+</body>
+</html>
