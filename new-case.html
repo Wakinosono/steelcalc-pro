@@ -152,6 +152,27 @@
         <tbody id="recentCasesBody"></tbody>
       </table>
     </section>
+      <section class="panel" id="newCaseShapeCascadePanel" style="margin-top:12px;">
+      <div class="toolbar">
+        <h2 style="margin:0;font-size:1rem;">鋼種・寸法プリセット・肉厚連動</h2>
+        <span id="newCaseShapeStatus" style="font-size:0.85rem;color:#52606d;"></span>
+      </div>
+      <div style="display:grid;grid-template-columns:170px 1fr 180px auto;gap:8px;align-items:end;margin-top:10px;">
+        <label style="font-size:0.85rem;">鋼種
+          <select id="newCaseShapeSelect"></select>
+        </label>
+        <label style="font-size:0.85rem;">寸法プリセット
+          <select id="newCaseSpecSelect"></select>
+        </label>
+        <label style="font-size:0.85rem;">肉厚（選択）
+          <select id="newCaseThicknessSelect"></select>
+        </label>
+        <button class="btn btn-outline" type="button" id="applyNewCaseSpecBtn">案件へ反映</button>
+      </div>
+      <div id="newCaseThicknessDisplay" style="margin-top:8px;padding:8px 12px;border:1px solid #d9e0e6;border-radius:6px;background:#f8fafc;font-size:0.86rem;color:#334e68;">
+        選択中肉厚: —
+      </div>
+    </section>
   </main>
 
   <script>
@@ -612,5 +633,175 @@
 
     refreshLinkedSpecDropdown();
   </script>
+<script type="module" id="newCaseShapeCascadeModule">
+  import {
+    STEEL_SHAPE_OPTIONS,
+    STEEL_SPECS_KEY,
+    loadSteelSpecs,
+    getSpecsForShape,
+    extractThicknessOptions
+  } from './packages/shared/steelSpecs.mjs';
+
+  const STORAGE_KEY = 'steelcalc.newCase.shapeSelection.v1';
+
+  const shapeSelect = document.getElementById('newCaseShapeSelect');
+  const specSelect = document.getElementById('newCaseSpecSelect');
+  const thickSelect = document.getElementById('newCaseThicknessSelect');
+  const thickDisplay = document.getElementById('newCaseThicknessDisplay');
+  const statusEl = document.getElementById('newCaseShapeStatus');
+  const applyBtn = document.getElementById('applyNewCaseSpecBtn');
+
+  const matSelect =
+    document.getElementById('lineMaterial') ||
+    document.querySelector('select[name*="material" i], select[id*="material" i]');
+  const categorySelect =
+    document.getElementById('lineCategory') ||
+    document.querySelector('select[name*="category" i], select[id*="category" i]');
+  const thickInput =
+    document.getElementById('lineThickness') ||
+    document.querySelector('input[name*="thickness" i], input[id*="thickness" i], select[id*="thickness" i]');
+
+  function readSaved() {
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeSaved(patch) {
+    const next = { ...readSaved(), ...patch };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  if (shapeSelect && shapeSelect.options.length === 0) {
+    shapeSelect.innerHTML = STEEL_SHAPE_OPTIONS
+      .map((s) => `<option value="${s}">${s}</option>`)
+      .join('');
+    const saved = readSaved();
+    if (saved.shape && STEEL_SHAPE_OPTIONS.includes(saved.shape)) {
+      shapeSelect.value = saved.shape;
+    }
+  }
+
+  function currentCategory() {
+    const v = String(categorySelect?.value || '').toUpperCase();
+    return v.includes('SUS') ? 'SUS' : 'SS';
+  }
+
+  function renderThickness() {
+    const specs = loadSteelSpecs(localStorage);
+    const shape = shapeSelect?.value || 'その他';
+    const filtered = getSpecsForShape(specs, shape);
+    const idx = Number(specSelect?.value ?? 0);
+    const item = filtered[idx] || filtered[0] || null;
+    const cat = currentCategory();
+    const options = extractThicknessOptions(item, cat);
+    const saved = readSaved();
+    const preferred = thickSelect?.value || saved.thickness || '';
+
+    if (thickSelect) {
+      thickSelect.innerHTML = options
+        .map((t) => `<option value="${t}">t${t} mm</option>`)
+        .join('');
+      if (preferred && options.includes(preferred)) {
+        thickSelect.value = preferred;
+      }
+    }
+
+    const chosen = thickSelect?.value || options[0] || '';
+    writeSaved({ shape, specIndex: Number.isInteger(idx) ? idx : 0, thickness: chosen });
+
+    if (thickDisplay) {
+      thickDisplay.innerHTML = item
+        ? `鋼種: <strong>${shape}</strong> ／ 寸法: <strong>${item.label || item.size || ''}</strong> ／ 選択中肉厚: <strong>${chosen ? `t${chosen} mm` : '—'}</strong>`
+        : '選択中肉厚: —';
+    }
+  }
+
+  function renderSpecs() {
+    const specs = loadSteelSpecs(localStorage);
+    const shape = shapeSelect?.value || 'その他';
+    const filtered = getSpecsForShape(specs, shape);
+    const saved = readSaved();
+
+    if (specSelect) {
+      specSelect.innerHTML = filtered
+        .map((s, i) => {
+          const label = s.label || `${s.kind || ''} ${s.size || ''}`.trim() || `プリセット ${i + 1}`;
+          return `<option value="${i}">${label}</option>`;
+        })
+        .join('');
+      if (saved.shape === shape && Number.isInteger(Number(saved.specIndex)) && filtered[Number(saved.specIndex)]) {
+        specSelect.value = String(saved.specIndex);
+      }
+    }
+
+    if (statusEl) {
+      statusEl.textContent = `${shape} 候補: ${filtered.length}件`;
+    }
+    renderThickness();
+  }
+
+  function applyToCaseForm() {
+    const specs = loadSteelSpecs(localStorage);
+    const shape = shapeSelect?.value || 'その他';
+    const filtered = getSpecsForShape(specs, shape);
+    const item = filtered[Number(specSelect?.value ?? 0)] || filtered[0];
+    const thick = thickSelect?.value || '';
+
+    if (matSelect && item) {
+      const targetVal = item.label || shape;
+      const exists = Array.from(matSelect.options).some((o) => o.value === targetVal || o.textContent.startsWith(targetVal));
+      if (!exists) {
+        const opt = document.createElement('option');
+        opt.value = targetVal;
+        opt.textContent = targetVal;
+        matSelect.appendChild(opt);
+      }
+      matSelect.value = targetVal;
+      matSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    if (thickInput && thick) {
+      if (thickInput.tagName === 'SELECT') {
+        if (!Array.from(thickInput.options).some((o) => o.value === thick)) {
+          const opt = document.createElement('option');
+          opt.value = thick;
+          opt.textContent = `t${thick} mm`;
+          thickInput.appendChild(opt);
+        }
+      }
+      thickInput.value = thick;
+      thickInput.dispatchEvent(new Event('input', { bubbles: true }));
+      thickInput.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    renderThickness();
+  }
+
+  shapeSelect?.addEventListener('change', () => {
+    writeSaved({ shape: shapeSelect.value, specIndex: 0 });
+    renderSpecs();
+  });
+  specSelect?.addEventListener('change', () => {
+    writeSaved({ specIndex: Number(specSelect.value || 0) });
+    renderThickness();
+  });
+  thickSelect?.addEventListener('change', () => {
+    writeSaved({ thickness: thickSelect.value });
+    renderThickness();
+  });
+  categorySelect?.addEventListener('change', renderThickness);
+  applyBtn?.addEventListener('click', applyToCaseForm);
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === STEEL_SPECS_KEY) renderSpecs();
+  });
+
+  renderSpecs();
+</script>
 </body>
 </html>
