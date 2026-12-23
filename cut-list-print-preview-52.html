@@ -44,10 +44,30 @@ Set-Location C:\Users\user\Desktop\steelcale
       .sheet { border: none; margin: 0; padding: 0; max-width: none; }
       .mat-head { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     }
+      .nav-drawer { display: none; position: fixed; top: 0; left: 0; width: 260px; height: 100vh; background: #0f172a; color: #fff; padding: 16px; z-index: 50; flex-direction: column; gap: 8px; box-shadow: 4px 0 18px rgba(0,0,0,.25); }
+    .nav-drawer.open { display: flex; }
+    .nav-drawer a { color: #fff; text-decoration: none; padding: 9px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); font-size: 13px; }
+    .nav-drawer a:hover { background: rgba(255,255,255,.12); }
+    .nav-backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 40; }
+    .nav-backdrop.open { display: block; }
+    @media print { .nav-drawer, .nav-backdrop, #menuToggleBtn { display: none !important; } }
   </style>
 </head>
 <body>
+  <div class="nav-backdrop" id="navBackdrop"></div>
+  <nav class="nav-drawer" id="navDrawer" aria-label="システムメニュー">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <strong>SteelCalc Pro</strong>
+      <button class="btn btn-outline" type="button" id="menuCloseBtn" style="padding:3px 8px;">✕</button>
+    </div>
+    <a href="./index.html">案件一覧</a>
+    <a href="./new-case.html">+ 新規案件登録</a>
+    <a href="./customers.html">顧客管理</a>
+    <a href="./cut-list-print-preview-52.html">切断表プレビュー</a>
+    <a href="./quote-invoice-print-preview.html">見積書・請求書</a>
+  </nav>
   <div class="no-print">
+    <button class="btn btn-outline" type="button" id="menuToggleBtn" aria-expanded="false" aria-controls="navDrawer">☰ メニュー</button>
     <a class="btn btn-outline" href="./index.html" style="text-decoration:none;">← 案件一覧</a>
     <select id="materialFilter" title="鋼種表示">
       <option value="ALL">鋼種: すべて（鋼種別セクション）</option>
@@ -391,6 +411,20 @@ Set-Location C:\Users\user\Desktop\steelcale
 
     loadInitialState();
     render();
+  </script>
+<script>
+    const navDrawer = document.getElementById('navDrawer');
+    const navBackdrop = document.getElementById('navBackdrop');
+    const menuToggleBtn = document.getElementById('menuToggleBtn');
+    const menuCloseBtn = document.getElementById('menuCloseBtn');
+    function setMenuOpen(open) {
+      navDrawer?.classList.toggle('open', open);
+      navBackdrop?.classList.toggle('open', open);
+      menuToggleBtn?.setAttribute('aria-expanded', String(open));
+    }
+    menuToggleBtn?.addEventListener('click', () => setMenuOpen(true));
+    menuCloseBtn?.addEventListener('click', () => setMenuOpen(false));
+    navBackdrop?.addEventListener('click', () => setMenuOpen(false));
   </script>
 </body>
 </html>
