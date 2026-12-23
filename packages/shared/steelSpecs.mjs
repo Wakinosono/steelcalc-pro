@@ -66,3 +66,16 @@ export function extractThicknessOptions(spec, category = 'SS') {
   const unique = Array.from(new Set(nums.map((n) => String(Number(n)))));
   return unique.length ? unique : ['1.6', '2.3', '3.2', '4.5', '6', '9', '12'];
 }
+
+export function parseSlashThicknesses(raw) {
+  const tokens = String(raw ?? '')
+    .split(/[\/,、・\s]+/)
+    .map((s) => s.replace(/^(?:熱間|冷間|t)/i, '').replace(/mm$/i, '').replace(/^[^:：]*[:：]/, '').trim())
+    .filter((s) => /^\d+(?:\.\d+)?$/.test(s))
+    .map((s) => String(Number(s)));
+  return Array.from(new Set(tokens));
+}
+
+export function formatSlashThicknesses(raw) {
+  return parseSlashThicknesses(raw).join(' / ');
+}

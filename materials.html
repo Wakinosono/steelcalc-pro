@@ -572,5 +572,53 @@
 
   renderSpecList();
 </script>
+<script type="module" id="slashThicknessSyncModule">
+  import { STEEL_SPECS_KEY, loadSteelSpecs, saveSteelSpecs, parseSlashThicknesses, formatSlashThicknesses } from './packages/shared/steelSpecs.mjs';
+
+  const ssInput = document.getElementById('editSsSpecInput');
+  const susInput = document.getElementById('editSusSpecInput');
+  const thickSelect = document.getElementById('thicknessSelect');
+  const specSelect = document.getElementById('linkedSpecSelect');
+
+  function syncSlashCandidates() {
+    const specs = loadSteelSpecs(localStorage);
+    const idx = Number(specSelect?.value);
+    const item = specSelect?.value !== '' && Number.isInteger(idx) ? specs[idx] : null;
+    if (!item || !thickSelect) return;
+
+    const merged = Array.from(new Set([
+      ...parseSlashThicknesses(item.ssSpec),
+      ...parseSlashThicknesses(item.susSpec)
+    ]));
+    if (!merged.length) return;
+
+    const current = thickSelect.value;
+    thickSelect.innerHTML = [
+      '<option value="">-- 肉厚を選択 --</option>',
+      ...merged.map((t) => `<option value="${t}">t${t} mm</option>`)
+    ].join('');
+    if (current && merged.includes(current)) thickSelect.value = current;
+  }
+
+  document.getElementById('saveSpecPresetBtn')?.addEventListener('click', () => {
+    const specs = loadSteelSpecs(localStorage);
+    const idx = Number(specSelect?.value);
+    if (specSelect?.value === '' || !Number.isInteger(idx) || !specs[idx]) return;
+    const ssFormatted = formatSlashThicknesses(ssInput?.value ?? specs[idx].ssSpec);
+    const susFormatted = formatSlashThicknesses(susInput?.value ?? specs[idx].susSpec);
+    if (ssInput) ssInput.value = ssFormatted;
+    if (susInput) susInput.value = susFormatted;
+    specs[idx] = { ...specs[idx], ssSpec: ssFormatted, susSpec: susFormatted };
+    saveSteelSpecs(specs, localStorage);
+    syncSlashCandidates();
+  }, true);
+
+  specSelect?.addEventListener('change', () => setTimeout(syncSlashCandidates, 0));
+  window.addEventListener('storage', (e) => {
+    if (e.key === STEEL_SPECS_KEY) syncSlashCandidates();
+  });
+
+  syncSlashCandidates();
+</script>
 </body>
 </html>
