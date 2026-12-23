@@ -1203,5 +1203,424 @@
   window.addEventListener('load', () => setTimeout(placeBelowFieldMemo, 50));
 })();
 </script>
+<style id="processCostDndFixStyle">
+  #processCostTbody .process-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    margin-right: 6px;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    color: #52606d;
+    border-radius: 4px;
+    font-weight: 700;
+    flex: 0 0 auto;
+  }
+  #processCostTbody .process-drag-handle:active { cursor: grabbing; background: #e6eef8; }
+  #processCostTbody tr.is-dragging { opacity: 0.45; background: #eef4fa; }
+  #processCostTbody tr.drag-over-top td { border-top: 2px solid #1f6feb; }
+  #processCostTbody tr.drag-over-bottom td { border-bottom: 2px solid #1f6feb; }
+</style>
+<script id="processCostPointerReorder">
+(() => {
+  const STORAGE_KEY = 'steelcalc.newCase.processCosts.v1';
+
+  function ensureHandles(tbody) {
+    tbody.querySelectorAll('tr').forEach((tr, idx) => {
+      const firstCell = tr.cells?.[0];
+      if (!firstCell) return;
+      let handle = firstCell.querySelector('.process-drag-handle');
+      if (!handle) {
+        handle = document.createElement('span');
+        handle.className = 'process-drag-handle';
+        handle.textContent = '≡';
+        handle.title = 'ドラッグして順番を入れ替え';
+        const input = firstCell.querySelector('input');
+        if (input) {
+          const wrap = document.createElement('div');
+          wrap.style.cssText = 'display:flex;align-items:center;';
+          input.parentNode.insertBefore(wrap, input);
+          wrap.appendChild(handle);
+          wrap.appendChild(input);
+        } else {
+          firstCell.prepend(handle);
+        }
+      }
+      handle.dataset.dragIdx = String(idx);
+    });
+  }
+
+  function persistOrder(tbody) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      if (!raw || !Array.isArray(raw.items)) return;
+
+      const rows = Array.from(tbody.querySelectorAll('tr'));
+      const used = new Set();
+      const reordered = rows.map((tr, idx) => {
+        const label = (tr.querySelector('input[data-field="label"]')?.value || tr.cells?.[0]?.textContent || '').trim();
+        let matchIdx = raw.items.findIndex((it, i) => !used.has(i) && String(it.label || '').trim() === label);
+        if (matchIdx < 0) matchIdx = raw.items.findIndex((_, i) => !used.has(i));
+        const base = matchIdx >= 0 ? raw.items[matchIdx] : (raw.items[idx] || { label, qty: 0, rate: 0, hours: 0, note: '' });
+        if (matchIdx >= 0) used.add(matchIdx);
+        return { ...base, label };
+      });
+
+      raw.items = reordered;
+      raw.updatedAt = new Date().toISOString();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(raw));
+
+      if (raw.caseNo) {
+        const byCaseKey = `${STORAGE_KEY}.byCase`;
+        const map = JSON.parse(localStorage.getItem(byCaseKey) || '{}') || {};
+        map[raw.caseNo] = raw;
+        localStorage.setItem(byCaseKey, JSON.stringify(map));
+      }
+    } catch {}
+  }
+
+  function bind() {
+    const tbody = document.getElementById('processCostTbody');
+    if (!tbody) return;
+    ensureHandles(tbody);
+    if (tbody.dataset.pointerDndBound === '1') return;
+    tbody.dataset.pointerDndBound = '1';
+
+    const clearMarks = () => {
+      tbody.querySelectorAll('tr').forEach((tr) => {
+        tr.classList.remove('is-dragging', 'drag-over-top', 'drag-over-bottom');
+      });
+    };
+
+    tbody.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest('.process-drag-handle');
+      if (!handle || !tbody.contains(handle)) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      const sourceRow = handle.closest('tr');
+      if (!sourceRow) return;
+
+      e.preventDefault();
+      if (document.activeElement && tbody.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+
+      let refRow = null;
+      let after = false;
+      let moved = false;
+
+      const computeTarget = (clientY) => {
+        const rows = Array.from(tbody.querySelectorAll('tr'));
+        clearMarks();
+        sourceRow.classList.add('is-dragging');
+        for (const tr of rows) {
+          if (tr === sourceRow) continue;
+          const rect = tr.getBoundingClientRect();
+          if (clientY <= rect.bottom) {
+            after = clientY > rect.top + rect.height / 2;
+            tr.classList.add(after ? 'drag-over-bottom' : 'drag-over-top');
+            return { refRow: tr, after };
+          }
+        }
+        const last = rows[rows.length - 1];
+        return { refRow: last && last !== sourceRow ? last : null, after: true };
+      };
+
+      const initial = computeTarget(e.clientY);
+      refRow = initial.refRow;
+      after = initial.after;
+
+      const onMove = (ev) => {
+        ev.preventDefault();
+        const next = computeTarget(ev.clientY);
+        refRow = next.refRow;
+        after = next.after;
+        moved = true;
+      };
+
+      const finish = (commit) => {
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', onUp, true);
+        window.removeEventListener('pointercancel', onCancel, true);
+        document.body.style.userSelect = '';
+        clearMarks();
+
+        if (commit && moved && refRow && refRow !== sourceRow) {
+          if (after) refRow.after(sourceRow);
+          else refRow.before(sourceRow);
+          ensureHandles(tbody);
+          persistOrder(tbody);
+          const notice = document.getElementById('processCostNotice');
+          if (notice) {
+            const label = sourceRow.querySelector('input[data-field="label"]')?.value || sourceRow.cells?.[0]?.textContent?.trim() || '行';
+            notice.textContent = `加工項目の順番を更新しました: ${label}`;
+          }
+        }
+      };
+
+      const onUp = () => finish(true);
+      const onCancel = () => finish(false);
+
+      document.body.style.userSelect = 'none';
+      window.addEventListener('pointermove', onMove, { capture: true, passive: false });
+      window.addEventListener('pointerup', onUp, true);
+      window.addEventListener('pointercancel', onCancel, true);
+    });
+
+    const mo = new MutationObserver(() => ensureHandles(tbody));
+    mo.observe(tbody, { childList: true });
+  }
+
+  bind();
+  window.addEventListener('DOMContentLoaded', bind);
+  window.addEventListener('load', () => setTimeout(bind, 100));
+})();
+</script>
+<style id="caseSaveEditStyle">
+  #caseSaveEditBar {
+    position: sticky;
+    top: 8px;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    margin: 10px 0 12px;
+    background: #f0f4f8;
+    border: 1px solid #cbd2d9;
+    border-radius: 8px;
+  }
+  #caseSaveEditBar .cs-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  #caseSaveEditStatus { font-size: 0.85rem; color: #334e68; }
+  #caseSaveEditModal {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(16, 42, 67, 0.45);
+    padding: 16px;
+  }
+  #caseSaveEditModal.is-open { display: flex; }
+  #caseSaveEditModal .cs-dialog {
+    width: min(760px, 100%);
+    max-height: 82vh;
+    overflow: auto;
+    background: #fff;
+    border-radius: 10px;
+    border: 1px solid #d9e2ec;
+    box-shadow: 0 12px 32px rgba(16, 42, 67, 0.22);
+    padding: 16px;
+  }
+  #caseSaveEditModal table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 10px; }
+  #caseSaveEditModal th, #caseSaveEditModal td { padding: 8px; border-bottom: 1px solid #e6ebf1; text-align: left; }
+  #caseSaveEditModal th { background: #f8fafc; font-weight: 700; }
+  #caseSaveEditModal .cs-num { text-align: right; white-space: nowrap; }
+</style>
+
+<script id="caseSaveEditModule">
+(() => {
+  const SAVED_KEY = 'steelcalc.savedCases.v1';
+  const PROCESS_KEY = 'steelcalc.newCase.processCosts.v1';
+  const BY_CASE_KEY = `${PROCESS_KEY}.byCase`;
+
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (m) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[m]));
+  const fmtYen = (n) => '¥' + Math.round(Number(n) || 0).toLocaleString('ja-JP');
+
+  // ツールバーを画面上部（<main> 先頭）へ差し込み
+  const bar = document.createElement('div');
+  bar.id = 'caseSaveEditBar';
+  bar.innerHTML = `
+    <div class="cs-actions">
+      <button type="button" class="btn" id="csSaveBtn">保存</button>
+      <button type="button" class="btn btn-outline" id="csOpenListBtn">再編集（保存済み一覧）</button>
+    </div>
+    <span id="caseSaveEditStatus">案件の保存・再編集ができます</span>
+  `;
+  const mount = document.querySelector('main, .container, form') || document.body;
+  mount.insertBefore(bar, mount.firstChild);
+
+  // 再編集モーダル
+  const modal = document.createElement('div');
+  modal.id = 'caseSaveEditModal';
+  modal.innerHTML = `
+    <div class="cs-dialog" role="dialog" aria-modal="true" aria-label="保存済み案件の再編集">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <h3 style="margin:0;font-size:1.05rem;">保存済み案件（再編集）</h3>
+        <button type="button" class="btn btn-outline" id="csCloseModalBtn">閉じる</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>案件番号</th>
+            <th>顧客 / 件名</th>
+            <th class="cs-num">加工金額</th>
+            <th>更新日時</th>
+            <th style="width:136px;text-align:center;">操作</th>
+          </tr>
+        </thead>
+        <tbody id="csListTbody"></tbody>
+      </table>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const statusEl = document.getElementById('caseSaveEditStatus');
+  const tbody = document.getElementById('csListTbody');
+
+  function loadSaved() {
+    try {
+      const list = JSON.parse(localStorage.getItem(SAVED_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch { return []; }
+  }
+  function writeSaved(list) {
+    localStorage.setItem(SAVED_KEY, JSON.stringify(list));
+  }
+
+  function getCaseNo() {
+    const el = document.getElementById('caseNo') || document.querySelector('input[value^="Q-"], input[name*="caseNo" i]');
+    return (el?.value || '').trim();
+  }
+
+  function getCustomerLabel() {
+    const sel = document.getElementById('customerSelect') || document.querySelector('select[name*="customer" i]');
+    const txt = sel?.selectedOptions?.[0]?.textContent?.trim() || '';
+    const title = (document.getElementById('caseTitle') || document.querySelector('input[name*="title" i], input[name*="subject" i]'))?.value?.trim() || '';
+    return [txt, title].filter(Boolean).join(' / ') || '（名称未設定）';
+  }
+
+  // 加工工数パネル外のフォーム入力値をスナップショット
+  function collectFields() {
+    const fields = [];
+    document.querySelectorAll('input, textarea, select').forEach((el, idx) => {
+      if (el.closest('#processCostPanel, #caseSaveEditModal, #caseSaveEditBar')) return;
+      if (el.type === 'button' || el.type === 'submit' || el.type === 'file') return;
+      const key = el.id || el.name || `idx_${idx}`;
+      fields.push({
+        key,
+        byId: Boolean(el.id),
+        byName: !el.id && Boolean(el.name),
+        type: el.type,
+        value: el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value
+      });
+    });
+    return fields;
+  }
+
+  function applyFields(fields) {
+    if (!Array.isArray(fields)) return;
+    const all = Array.from(document.querySelectorAll('input, textarea, select'));
+    fields.forEach((f) => {
+      let el = null;
+      if (f.byId) el = document.getElementById(f.key);
+      else if (f.byName) el = document.querySelector(`[name="${f.key.replace(/"/g, '\\"')}"]`);
+      else if (/^idx_(\d+)$/.test(f.key)) el = all[Number(RegExp.$1)];
+      if (!el || el.closest('#processCostPanel, #caseSaveEditModal, #caseSaveEditBar')) return;
+      if (f.type === 'checkbox' || f.type === 'radio') el.checked = Boolean(f.value);
+      else el.value = f.value ?? '';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+
+  function saveCurrentCase() {
+    const caseNo = getCaseNo() || `CASE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${String(Date.now()).slice(-3)}`;
+    let processCosts = null;
+    try { processCosts = JSON.parse(localStorage.getItem(PROCESS_KEY) || 'null'); } catch {}
+
+    const record = {
+      caseNo,
+      label: getCustomerLabel(),
+      updatedAt: new Date().toISOString(),
+      processAmount: Number(processCosts?.totalAmount) || 0,
+      processCosts,
+      fields: collectFields()
+    };
+
+    const list = loadSaved();
+    const idx = list.findIndex((x) => x.caseNo === caseNo);
+    if (idx >= 0) list[idx] = record;
+    else list.unshift(record);
+    writeSaved(list);
+
+    // 見積書プレビュー連携用の byCase も同期
+    if (processCosts && Array.isArray(processCosts.items)) {
+      const payload = { ...processCosts, caseNo, updatedAt: record.updatedAt };
+      localStorage.setItem(PROCESS_KEY, JSON.stringify(payload));
+      try {
+        const map = JSON.parse(localStorage.getItem(BY_CASE_KEY) || '{}') || {};
+        map[caseNo] = payload;
+        localStorage.setItem(BY_CASE_KEY, JSON.stringify(map));
+      } catch {}
+    }
+
+    if (statusEl) statusEl.textContent = `保存しました: ${caseNo}（${new Date().toLocaleTimeString('ja-JP')}）`;
+  }
+
+  function renderList() {
+    const list = loadSaved().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#667085;">保存済みの案件はまだありません</td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map((r) => {
+      const dt = r.updatedAt ? new Date(r.updatedAt).toLocaleString('ja-JP') : '';
+      return `<tr>
+        <td style="font-weight:600;">${esc(r.caseNo)}</td>
+        <td>${esc(r.label || '')}</td>
+        <td class="cs-num">${fmtYen(r.processAmount)}</td>
+        <td style="white-space:nowrap;">${esc(dt)}</td>
+        <td style="text-align:center;white-space:nowrap;">
+          <button type="button" class="btn btn-outline" data-cs-load="${esc(r.caseNo)}" style="padding:3px 8px;font-size:12px;">再編集</button>
+          <button type="button" class="btn btn-danger" data-cs-del="${esc(r.caseNo)}" style="padding:3px 8px;font-size:12px;margin-left:4px;">削除</button>
+        </td>
+      </tr>`;
+    }).join('');
+
+    tbody.querySelectorAll('[data-cs-load]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const caseNo = btn.dataset.csLoad;
+        const target = loadSaved().find((x) => x.caseNo === caseNo);
+        if (!target) return;
+
+        applyFields(target.fields);
+        if (target.processCosts && Array.isArray(target.processCosts.items)) {
+          localStorage.setItem(PROCESS_KEY, JSON.stringify({ ...target.processCosts, caseNo }));
+          window.dispatchEvent(new StorageEvent('storage', { key: PROCESS_KEY }));
+        }
+        modal.classList.remove('is-open');
+        if (statusEl) statusEl.textContent = `再編集中: ${caseNo}（加工工数パネルへ反映するため必要なら再読み込みしてください）`;
+      });
+    });
+
+    tbody.querySelectorAll('[data-cs-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const caseNo = btn.dataset.csDel;
+        const next = loadSaved().filter((x) => x.caseNo !== caseNo);
+        writeSaved(next);
+        renderList();
+        if (statusEl) statusEl.textContent = `削除しました: ${caseNo}`;
+      });
+    });
+  }
+
+  document.getElementById('csSaveBtn')?.addEventListener('click', saveCurrentCase);
+  document.getElementById('csOpenListBtn')?.addEventListener('click', () => {
+    renderList();
+    modal.classList.add('is-open');
+  });
+  document.getElementById('csCloseModalBtn')?.addEventListener('click', () => modal.classList.remove('is-open'));
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('is-open'); });
+})();
+</script>
 </body>
 </html>
